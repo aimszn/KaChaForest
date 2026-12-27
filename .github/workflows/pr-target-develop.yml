@@ -1,0 +1,30 @@
+name: Enforce PR Target Branch
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+jobs:
+  check-base-branch:
+    name: Verify PR targets develop
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check PR base and head branches
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          echo "PR base: ${BASE_REF}, head: ${HEAD_REF}"
+          if [ "${BASE_REF}" = "develop" ]; then
+            echo "OK: PR targets develop."
+            exit 0
+          fi
+          if [ "${BASE_REF}" = "main" ]; then
+            if [ "${HEAD_REF}" = "develop" ] || [[ "${HEAD_REF}" == release/* ]] || [[ "${HEAD_REF}" == hotfix/* ]]; then
+              echo "OK: Release/hotfix PR into main (${HEAD_REF} -> main)."
+              exit 0
+            fi
+          fi
+          echo "::error::All feature/fix/chore PRs must target 'develop' (got '${HEAD_REF}' -> '${BASE_REF}'). Only 'develop', 'release/*', or 'hotfix/*' may open PRs into 'main'."
+          exit 1

@@ -9,6 +9,25 @@
  */
 
 import { getTodayClimate } from './trees-data.js';
+import { getBiomeById } from './biomes-data.js';
+
+// bgTheme -> 真实世界 6 大森林生态区映射（自动区分地貌/树形/地标/光影）
+const THEME_TO_BIOME = {
+  autumn_avenue: 'jiangnan_grove',
+  riverside_mist: 'jiangnan_grove',
+  old_alley_shade: 'jiangnan_grove',
+  ancient_temple_gold: 'jiangnan_grove',
+  maple_sunset: 'kyoto_arashiyama',
+  golden_ginkgo_road: 'kyoto_arashiyama',
+  zen_garden: 'kyoto_arashiyama',
+  tropical_mist_house: 'monteverde_cloud',
+  southern_courtyard: 'monteverde_cloud',
+  redwood_sunset_lake: 'california_redwood',
+  northern_woods: 'california_redwood',
+  botanical_valley: 'california_redwood',
+  snowy_pine_night: 'black_forest',
+  moonlit_sakura_night: 'yoshino_sakura',
+};
 
 // 14 种树木场景专属配色微调（在每日气候基调上叠合对应森林氛围）
 const THEME_TINTS = {
@@ -279,6 +298,8 @@ export class ForestBackdrop {
     const climate = getTodayClimate(state.climateId || this.lastClimateId);
     const themeId = state.bgTheme || this.lastBgTheme || null;
     const tint = themeId ? THEME_TINTS[themeId] : null;
+    const biomeId = state.biomeId || (themeId && THEME_TO_BIOME[themeId]) || 'jiangnan_grove';
+    const biome = getBiomeById(biomeId);
     const t = state.time !== undefined ? state.time : this.time;
     const showStump = state.showStump !== false;
     const feverAlpha = Math.max(0, Math.min(1, Number(state.feverAlpha) || 0));
@@ -286,18 +307,19 @@ export class ForestBackdrop {
 
     // 基于物理像素计算等比单位，适配 9:16 与 9:19.5
     const unit = Math.min(cw / 720, ch / 1280);
-    const isNight = Boolean(tint && tint.isNight);
+    const isNight = biomeId === 'black_forest' || biomeId === 'yoshino_sakura' || Boolean(tint && tint.isNight);
     const pal = climate.palette;
+    const bp = biome.posterPalette;
 
-    const skyTop = tint ? mixHex(pal.skyTop, tint.skyTop, isNight ? 0.85 : 0.58) : pal.skyTop;
-    const skyMid = tint ? mixHex(pal.skyMid, tint.skyMid, isNight ? 0.85 : 0.58) : pal.skyMid;
+    const skyTop = tint ? mixHex(bp.top, tint.skyTop, isNight ? 0.52 : 0.34) : bp.top;
+    const skyMid = tint ? mixHex(bp.mid, tint.skyMid, isNight ? 0.52 : 0.34) : bp.mid;
     const skyBottom = tint
-      ? mixHex(pal.skyBottom, tint.skyBottom, isNight ? 0.82 : 0.58)
-      : pal.skyBottom;
+      ? mixHex(bp.bottom, tint.skyBottom, isNight ? 0.5 : 0.34)
+      : bp.bottom;
 
-    const canopyDark = tint ? mixHex(pal.canopyDark, tint.canopyDark, 0.72) : pal.canopyDark;
-    const canopyMid = tint ? mixHex(pal.canopyMid, tint.canopyMid, 0.72) : pal.canopyMid;
-    const canopyLight = tint ? mixHex(pal.canopyLight, tint.canopyLight, 0.75) : pal.canopyLight;
+    const canopyDark = tint ? mixHex(pal.canopyDark, tint.canopyDark, 0.78) : pal.canopyDark;
+    const canopyMid = tint ? mixHex(pal.canopyMid, tint.canopyMid, 0.78) : pal.canopyMid;
+    const canopyLight = tint ? mixHex(pal.canopyLight, tint.canopyLight, 0.8) : pal.canopyLight;
 
     const groundY = ch * 0.805;
 
@@ -310,36 +332,36 @@ export class ForestBackdrop {
     skyGrad.addColorStop(0, skyTop);
     skyGrad.addColorStop(0.46, skyMid);
     skyGrad.addColorStop(0.84, skyBottom);
-    skyGrad.addColorStop(1, pal.groundBottom);
+    skyGrad.addColorStop(1, isNight ? '#151D2B' : pal.groundBottom);
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, cw, ch);
 
-    // 2. 柔光星点（夜樱/雪夜模式）
+    // 2. 柔光星点（夜樱/黑森林冬夜）
     if (isNight) {
-      ctx.fillStyle = 'rgba(255, 250, 236, 0.75)';
-      for (let i = 0; i < 18; i++) {
-        const sx = ((i * 197 + 43) % 1000) / 1000 * cw;
-        const sy = ((i * 131 + 29) % 420) / 1000 * ch + ch * 0.04;
-        const twinkle = 0.45 + 0.55 * Math.sin(t * 2.1 + i * 1.7);
-        ctx.globalAlpha = twinkle * 0.8;
+      ctx.fillStyle = 'rgba(255, 250, 236, 0.82)';
+      for (let i = 0; i < 24; i++) {
+        const sx = (((i * 197 + 43) % 1000) / 1000) * cw;
+        const sy = (((i * 131 + 29) % 440) / 1000) * ch + ch * 0.03;
+        const twinkle = 0.4 + 0.6 * Math.sin(t * 2.1 + i * 1.7);
+        ctx.globalAlpha = twinkle * 0.85;
         ctx.beginPath();
-        ctx.arc(sx, sy, (1.4 + (i % 3) * 0.8) * unit, 0, Math.PI * 2);
+        ctx.arc(sx, sy, (1.3 + (i % 3) * 0.8) * unit, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.globalAlpha = 1;
     }
 
     // 3. 暖阳 / 明月光球
-    const orbX = cw * (isNight ? 0.68 : 0.62);
-    const orbY = ch * (isNight ? 0.20 : 0.25);
-    const orbR = 64 * unit;
-    const orbGlow = ctx.createRadialGradient(orbX, orbY, orbR * 0.15, orbX, orbY, orbR * 3.8);
-    orbGlow.addColorStop(0, isNight ? 'rgba(244, 240, 255, 0.52)' : pal.orbGlow);
-    orbGlow.addColorStop(0.45, isNight ? 'rgba(218, 224, 255, 0.16)' : 'rgba(255, 242, 200, 0.14)');
+    const orbX = cw * (biomeId === 'black_forest' ? 0.72 : biomeId === 'yoshino_sakura' ? 0.68 : biomeId === 'california_redwood' ? 0.34 : 0.62);
+    const orbY = ch * (isNight ? 0.21 : 0.25);
+    const orbR = (biomeId === 'yoshino_sakura' ? 74 : biomeId === 'black_forest' ? 58 : 64) * unit;
+    const orbGlow = ctx.createRadialGradient(orbX, orbY, orbR * 0.15, orbX, orbY, orbR * 4.0);
+    orbGlow.addColorStop(0, isNight ? 'rgba(244, 240, 255, 0.54)' : pal.orbGlow);
+    orbGlow.addColorStop(0.45, isNight ? 'rgba(218, 224, 255, 0.18)' : 'rgba(255, 242, 200, 0.16)');
     orbGlow.addColorStop(1, 'rgba(255, 245, 210, 0)');
     ctx.fillStyle = orbGlow;
     ctx.beginPath();
-    ctx.arc(orbX, orbY, orbR * 3.8, 0, Math.PI * 2);
+    ctx.arc(orbX, orbY, orbR * 4.0, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = isNight ? '#FAF6EE' : pal.orbColor;
@@ -347,126 +369,7 @@ export class ForestBackdrop {
     ctx.arc(orbX, orbY, orbR, 0, Math.PI * 2);
     ctx.fill();
 
-    // 4. 远景柔雾山丘（三层景深）
-    this._drawHillLayer(ctx, cw, ch, ch * 0.58, 42 * unit, 0.0, isNight ? '#39465D' : pal.hillFar, 0.62);
-    this._drawMistBand(ctx, cw, ch * 0.58, 120 * unit, pal.mistColor);
-
-    this._drawHillLayer(ctx, cw, ch, ch * 0.66, 36 * unit, 1.8, isNight ? '#2D3A4C' : pal.hillMid, 0.78);
-
-    // 远景树干剪影
-    ctx.fillStyle = isNight ? 'rgba(32, 38, 52, 0.45)' : 'rgba(72, 66, 56, 0.24)';
-    for (let i = 0; i < FAR_TREES.length; i++) {
-      const tr = FAR_TREES[i];
-      const tx = tr.x * cw;
-      const tw = tr.w * cw;
-      const th = tr.h * ch;
-      ctx.beginPath();
-      ctx.moveTo(tx - tw * 0.55, groundY);
-      ctx.lineTo(tx - tw * 0.3, groundY - th);
-      ctx.lineTo(tx + tw * 0.3, groundY - th);
-      ctx.lineTo(tx + tw * 0.55, groundY);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // 5. 丁达尔暖光束
-    if (!isNight && climate.particleType !== 'rain') {
-      ctx.fillStyle = pal.rayColor;
-      const rayBase = Math.sin(t * 0.45) * 14 * unit;
-      const rays = [
-        { x0: 0.50, x1: 0.66, bx0: 0.06, bx1: 0.30 },
-        { x0: 0.64, x1: 0.78, bx0: 0.28, bx1: 0.54 },
-        { x0: 0.76, x1: 0.88, bx0: 0.52, bx1: 0.76 },
-      ];
-      for (let i = 0; i < rays.length; i++) {
-        const r = rays[i];
-        ctx.beginPath();
-        ctx.moveTo(r.x0 * cw + rayBase, 0);
-        ctx.lineTo(r.x1 * cw + rayBase, 0);
-        ctx.lineTo(r.bx1 * cw + rayBase * 0.5, ch);
-        ctx.lineTo(r.bx0 * cw + rayBase * 0.5, ch);
-        ctx.closePath();
-        ctx.fill();
-      }
-    }
-
-    this._drawHillLayer(ctx, cw, ch, ch * 0.73, 30 * unit, 3.6, isNight ? '#24313D' : pal.hillNear, 0.9);
-    this._drawMistBand(ctx, cw, ch * 0.74, 96 * unit, isNight ? 'rgba(204, 198, 224, 0.16)' : pal.mistColor);
-
-    // 6. 中景树干（含木皮暖光高光与侧枝）
-    for (let i = 0; i < MID_TREES.length; i++) {
-      const tr = MID_TREES[i];
-      this._drawMidTree(
-        ctx,
-        tr.x * cw,
-        groundY + 12 * unit,
-        tr.w * cw,
-        tr.h * ch,
-        tr.tilt,
-        isNight ? '#29222C' : pal.trunkDark,
-        isNight ? '#4F4252' : pal.trunkLight,
-        canopyMid,
-        canopyLight,
-        unit,
-        t + i * 1.1
-      );
-    }
-
-    // 7. 温暖草地基座（延伸到底部，零露底）
-    const groundGrad = ctx.createLinearGradient(0, groundY - 22 * unit, 0, ch);
-    groundGrad.addColorStop(0, isNight ? '#33424E' : pal.groundTop);
-    groundGrad.addColorStop(0.42, isNight ? '#26313B' : mixHex(pal.groundTop, pal.groundBottom, 0.55));
-    groundGrad.addColorStop(1, isNight ? '#1B222C' : pal.groundBottom);
-    ctx.fillStyle = groundGrad;
-    ctx.beginPath();
-    ctx.moveTo(0, groundY + 4 * unit);
-    ctx.bezierCurveTo(cw * 0.28, groundY - 34 * unit, cw * 0.68, groundY - 24 * unit, cw, groundY + 6 * unit);
-    ctx.lineTo(cw, ch);
-    ctx.lineTo(0, ch);
-    ctx.closePath();
-    ctx.fill();
-
-    // 柔和草丛纹理笔触
-    ctx.strokeStyle = isNight ? 'rgba(130, 152, 168, 0.25)' : 'rgba(218, 224, 154, 0.28)';
-    ctx.lineWidth = Math.max(2, 2.5 * unit);
-    ctx.lineCap = 'round';
-    for (let i = 0; i < 16; i++) {
-      const gx = ((i * 83 + 19) % 100) / 100 * cw;
-      const gy = groundY + (22 + ((i * 37) % 110)) * unit;
-      const sway = Math.sin(t * 1.6 + i) * 4 * unit;
-      ctx.beginPath();
-      ctx.moveTo(gx, gy);
-      ctx.quadraticCurveTo(gx + sway, gy - 14 * unit, gx + sway * 1.4 - 3 * unit, gy - 20 * unit);
-      ctx.moveTo(gx + 6 * unit, gy + 2 * unit);
-      ctx.quadraticCurveTo(gx + 8 * unit + sway, gy - 10 * unit, gx + 12 * unit + sway, gy - 15 * unit);
-      ctx.stroke();
-    }
-
-    // 散落前景小落叶点缀
-    const groundLeafColor = tint ? tint.accent : canopyLight;
-    ctx.fillStyle = groundLeafColor;
-    ctx.globalAlpha = 0.65;
-    for (let i = 0; i < 10; i++) {
-      const lx = ((i * 113 + 35) % 92 + 4) / 100 * cw;
-      const ly = groundY + (26 + ((i * 53) % 90)) * unit;
-      ctx.save();
-      ctx.translate(lx, ly);
-      ctx.rotate((i % 2 === 0 ? 1 : -1) * (0.25 + (i % 4) * 0.14));
-      ctx.beginPath();
-      ctx.ellipse(0, 0, (11 + (i % 3) * 3) * unit, (5 + (i % 2) * 1.5) * unit, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-    ctx.globalAlpha = 1;
-
-    // 8. 前景苔藓老树桩（承载盲盒）
-    if (showStump) {
-      const stumpX = state.stumpX !== undefined ? state.stumpX * cw : cw * 0.48;
-      const stumpY = state.stumpY !== undefined ? state.stumpY * ch : Math.min(ch * 0.785, groundY + 18 * unit);
-      this._drawMossyStump(ctx, stumpX, stumpY, unit, pal, isNight);
-    }
-
-    // 9. 顶部摇曳繁茂树冠（可轻点摇落彩蛋叶！）
+    // 4-9. 按 6 大真实世界森林生态区分别绘制地形、地标、树形、植被与光影
     const swayAmt = Math.sin(t * 1.15) * 6 * unit;
     const shakeWave =
       this.canopyShake > 0.001
@@ -476,20 +379,31 @@ export class ForestBackdrop {
       this.canopyBounce > 0.001
         ? Math.sin(t * 28) * 6 * this.canopyBounce * unit
         : 0;
-    this._drawTopCanopy(
-      ctx,
-      cw,
-      unit,
-      canopyDark,
-      canopyMid,
-      canopyLight,
-      swayAmt + shakeWave,
-      bounceY,
-      Boolean(tint && tint.snowOverlay)
-    );
+    const canopySway = swayAmt + shakeWave;
+
+    if (biomeId === 'kyoto_arashiyama') {
+      this._drawKyotoScene(ctx, cw, ch, groundY, unit, t, pal, tint, canopyDark, canopyMid, canopyLight, canopySway, bounceY);
+    } else if (biomeId === 'monteverde_cloud') {
+      this._drawMonteverdeScene(ctx, cw, ch, groundY, unit, t, pal, tint, canopyDark, canopyMid, canopyLight, canopySway, bounceY);
+    } else if (biomeId === 'california_redwood') {
+      this._drawRedwoodScene(ctx, cw, ch, groundY, unit, t, pal, tint, canopyDark, canopyMid, canopyLight, canopySway, bounceY);
+    } else if (biomeId === 'black_forest') {
+      this._drawBlackForestScene(ctx, cw, ch, groundY, unit, t, pal, tint, canopyDark, canopyMid, canopyLight, canopySway, bounceY);
+    } else if (biomeId === 'yoshino_sakura') {
+      this._drawYoshinoScene(ctx, cw, ch, groundY, unit, t, pal, tint, canopyDark, canopyMid, canopyLight, canopySway, bounceY);
+    } else {
+      this._drawJiangnanScene(ctx, cw, ch, groundY, unit, t, pal, tint, canopyDark, canopyMid, canopyLight, canopySway, bounceY);
+    }
+
+    // 8. 前景苔藓老树桩（承载盲盒，依生态区自适应青苔/积雪/樱瓣）
+    if (showStump) {
+      const stumpX = state.stumpX !== undefined ? state.stumpX * cw : cw * 0.48;
+      const stumpY = state.stumpY !== undefined ? state.stumpY * ch : Math.min(ch * 0.785, groundY + 18 * unit);
+      this._drawMossyStump(ctx, stumpX, stumpY, unit, pal, isNight, biomeId);
+    }
 
     // 10. 氛围微粒（微尘/细雨/暖阳金屑/初雪/樱瓣）
-    this._drawAmbientParticles(ctx, cw, ch, unit, climate, tint, pal);
+    this._drawAmbientParticles(ctx, cw, ch, unit, climate, tint, pal, biomeId);
 
     // 11. Fever 极度酥脆金色边缘柔光
     if (feverAlpha > 0.01) {
@@ -515,6 +429,619 @@ export class ForestBackdrop {
       ctx.fillRect(0, 0, cw, ch);
     }
 
+    ctx.restore();
+  }
+
+  // ==================== 6 大真实世界森林生态区专用渲染 ====================
+
+  // 1) 中国江南 · 烟雨古道（水墨远山、飞檐亭台、石板古道、垂柳丝绦）
+  _drawJiangnanScene(ctx, cw, ch, groundY, unit, t, pal, tint, canopyDark, canopyMid, canopyLight, canopySway, bounceY) {
+    this._drawHillLayer(ctx, cw, ch, ch * 0.56, 54 * unit, 0.2, '#6A8384', 0.55);
+    this._drawMistBand(ctx, cw, ch * 0.56, 130 * unit, 'rgba(242, 248, 244, 0.45)');
+    this._drawHillLayer(ctx, cw, ch, ch * 0.65, 38 * unit, 2.0, '#5B746E', 0.7);
+
+    // 远方江南飞檐古亭剪影
+    const px = cw * 0.76;
+    const py = ch * 0.635;
+    ctx.save();
+    ctx.fillStyle = 'rgba(54, 72, 68, 0.58)';
+    // 亭基与柱
+    ctx.fillRect(px - 28 * unit, py, 56 * unit, 24 * unit);
+    ctx.fillRect(px - 20 * unit, py - 24 * unit, 5 * unit, 24 * unit);
+    ctx.fillRect(px + 15 * unit, py - 24 * unit, 5 * unit, 24 * unit);
+    // 飞檐黛瓦
+    ctx.beginPath();
+    ctx.moveTo(px - 44 * unit, py - 20 * unit);
+    ctx.quadraticCurveTo(px - 22 * unit, py - 24 * unit, px, py - 46 * unit);
+    ctx.quadraticCurveTo(px + 22 * unit, py - 24 * unit, px + 44 * unit, py - 20 * unit);
+    ctx.lineTo(px + 34 * unit, py - 14 * unit);
+    ctx.lineTo(px - 34 * unit, py - 14 * unit);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    this._drawMistBand(ctx, cw, ch * 0.71, 90 * unit, 'rgba(240, 246, 240, 0.42)');
+    this._drawHillLayer(ctx, cw, ch, ch * 0.74, 24 * unit, 3.8, '#5E725E', 0.85);
+
+    // 柔和丁达尔烟雨光束
+    ctx.fillStyle = pal.rayColor;
+    const rayBase = Math.sin(t * 0.45) * 10 * unit;
+    ctx.beginPath();
+    ctx.moveTo(cw * 0.48 + rayBase, 0);
+    ctx.lineTo(cw * 0.68 + rayBase, 0);
+    ctx.lineTo(cw * 0.34 + rayBase * 0.5, ch);
+    ctx.lineTo(cw * 0.10 + rayBase * 0.5, ch);
+    ctx.closePath();
+    ctx.fill();
+
+    // 远景水墨细树
+    ctx.fillStyle = 'rgba(66, 76, 68, 0.25)';
+    for (let i = 0; i < FAR_TREES.length; i++) {
+      const tr = FAR_TREES[i];
+      ctx.fillRect(tr.x * cw - tr.w * cw * 0.3, groundY - tr.h * ch, tr.w * cw * 0.6, tr.h * ch);
+    }
+
+    // 中景古树
+    for (let i = 0; i < MID_TREES.length; i++) {
+      const tr = MID_TREES[i];
+      this._drawMidTree(ctx, tr.x * cw, groundY + 12 * unit, tr.w * cw, tr.h * ch, tr.tilt, '#4D473C', '#7A6E5B', canopyMid, canopyLight, unit, t + i * 1.1);
+    }
+
+    // 地面青石板古道与碧绿岸草
+    const gGrad = ctx.createLinearGradient(0, groundY - 22 * unit, 0, ch);
+    gGrad.addColorStop(0, '#7F916C');
+    gGrad.addColorStop(0.5, '#647656');
+    gGrad.addColorStop(1, '#3D4D38');
+    ctx.fillStyle = gGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, groundY + 4 * unit);
+    ctx.bezierCurveTo(cw * 0.28, groundY - 30 * unit, cw * 0.68, groundY - 22 * unit, cw, groundY + 6 * unit);
+    ctx.lineTo(cw, ch);
+    ctx.lineTo(0, ch);
+    ctx.closePath();
+    ctx.fill();
+
+    // 青石板路
+    ctx.fillStyle = 'rgba(182, 188, 176, 0.55)';
+    for (let i = 0; i < 6; i++) {
+      const sy = groundY + (22 + i * 42) * unit;
+      const sw = (130 + i * 38) * unit;
+      const sh = (18 + i * 4) * unit;
+      this._roundRect(ctx, cw * 0.48 - sw * 0.5 + Math.sin(i * 0.9) * 14 * unit, sy, sw, sh, 8 * unit);
+      ctx.fill();
+    }
+
+    // 垂柳丝绦（江南最具辨识度植被）
+    ctx.save();
+    ctx.strokeStyle = mixHex(canopyMid, '#A6B86C', 0.4);
+    ctx.lineWidth = Math.max(2, 3.2 * unit);
+    ctx.lineCap = 'round';
+    const willowAnchors = [0.06, 0.14, 0.21, 0.80, 0.87, 0.94];
+    for (let i = 0; i < willowAnchors.length; i++) {
+      const ax = willowAnchors[i] * cw;
+      const len = (210 + (i % 3) * 85) * unit;
+      const sw = canopySway * (0.9 + (i % 2) * 0.35) + Math.sin(t * 1.4 + i) * 10 * unit;
+      ctx.beginPath();
+      ctx.moveTo(ax, 0);
+      ctx.quadraticCurveTo(ax + sw * 0.45, len * 0.5, ax + sw, len);
+      ctx.stroke();
+      // 小柳叶点缀
+      ctx.fillStyle = mixHex(canopyLight, '#BFC77E', 0.4);
+      for (let k = 1; k <= 5; k++) {
+        const u = k / 5.5;
+        const lx = ax + sw * u * u;
+        const ly = len * u;
+        ctx.beginPath();
+        ctx.ellipse(lx + (k % 2 === 0 ? 5 : -5) * unit, ly, 4.5 * unit, 10 * unit, k % 2 === 0 ? 0.35 : -0.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    this._drawGroundLeaves(ctx, cw, groundY, unit, tint ? tint.accent : canopyLight, 10);
+    this._drawTopCanopy(ctx, cw, unit, canopyDark, canopyMid, canopyLight, canopySway, bounceY, false);
+  }
+
+  // 2) 日本京都 · 岚山秋林（红枫层峦、苔径石灯笼、朱红木拱桥）
+  _drawKyotoScene(ctx, cw, ch, groundY, unit, t, pal, tint, canopyDark, canopyMid, canopyLight, canopySway, bounceY) {
+    this._drawHillLayer(ctx, cw, ch, ch * 0.57, 46 * unit, 0.7, '#7A474A', 0.62);
+    this._drawMistBand(ctx, cw, ch * 0.58, 95 * unit, 'rgba(255, 224, 188, 0.28)');
+    this._drawHillLayer(ctx, cw, ch, ch * 0.66, 36 * unit, 2.2, '#6A3229', 0.8);
+
+    // 岚山朱红拱桥剪影
+    ctx.save();
+    const bY = groundY - 36 * unit;
+    ctx.strokeStyle = '#B83A2D';
+    ctx.lineWidth = 10 * unit;
+    ctx.beginPath();
+    ctx.moveTo(cw * 0.08, bY + 26 * unit);
+    ctx.quadraticCurveTo(cw * 0.5, bY - 46 * unit, cw * 0.92, bY + 26 * unit);
+    ctx.stroke();
+    ctx.lineWidth = 4 * unit;
+    ctx.strokeStyle = '#E0644B';
+    ctx.beginPath();
+    ctx.moveTo(cw * 0.08, bY + 12 * unit);
+    ctx.quadraticCurveTo(cw * 0.5, bY - 60 * unit, cw * 0.92, bY + 12 * unit);
+    ctx.stroke();
+    for (let i = 1; i <= 7; i++) {
+      const u = i / 8;
+      const rx = cw * (0.08 + u * 0.84);
+      const arch = 4 * u * (1 - u);
+      const ryTop = bY + 12 * unit - arch * 42 * unit;
+      const ryBot = bY + 26 * unit - arch * 42 * unit;
+      ctx.beginPath();
+      ctx.moveTo(rx, ryTop);
+      ctx.lineTo(rx, ryBot);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 夕阳暖金丁达尔光束
+    ctx.fillStyle = 'rgba(255, 206, 128, 0.14)';
+    const rb = Math.sin(t * 0.4) * 12 * unit;
+    ctx.beginPath();
+    ctx.moveTo(cw * 0.52 + rb, 0);
+    ctx.lineTo(cw * 0.72 + rb, 0);
+    ctx.lineTo(cw * 0.42 + rb * 0.5, ch);
+    ctx.lineTo(cw * 0.12 + rb * 0.5, ch);
+    ctx.closePath();
+    ctx.fill();
+
+    // 蜿蜒枫树枝干
+    for (let i = 0; i < MID_TREES.length; i++) {
+      const tr = MID_TREES[i];
+      this._drawMidTree(ctx, tr.x * cw, groundY + 14 * unit, tr.w * cw * 0.9, tr.h * ch, tr.tilt * 1.45, '#4A2B24', '#8A5240', '#A83828', '#E06844', unit, t + i * 1.3);
+    }
+
+    // 地面深苔秋叶毯
+    const gGrad = ctx.createLinearGradient(0, groundY - 22 * unit, 0, ch);
+    gGrad.addColorStop(0, '#6B5C3A');
+    gGrad.addColorStop(0.45, '#593A28');
+    gGrad.addColorStop(1, '#362118');
+    ctx.fillStyle = gGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, groundY + 6 * unit);
+    ctx.bezierCurveTo(cw * 0.3, groundY - 24 * unit, cw * 0.7, groundY - 28 * unit, cw, groundY + 4 * unit);
+    ctx.lineTo(cw, ch);
+    ctx.lineTo(0, ch);
+    ctx.closePath();
+    ctx.fill();
+
+    // 右侧日式苔藓石灯笼（雪见灯笼特征）
+    const lx = cw * 0.18;
+    const ly = groundY + 4 * unit;
+    ctx.save();
+    ctx.fillStyle = '#807C72';
+    ctx.fillRect(lx - 12 * unit, ly - 48 * unit, 24 * unit, 48 * unit);
+    ctx.fillRect(lx - 20 * unit, ly - 6 * unit, 40 * unit, 10 * unit);
+    ctx.fillRect(lx - 22 * unit, ly - 54 * unit, 44 * unit, 10 * unit);
+    // 灯芯暖光
+    const lg = ctx.createRadialGradient(lx, ly - 66 * unit, 2 * unit, lx, ly - 66 * unit, 38 * unit);
+    lg.addColorStop(0, 'rgba(255, 224, 146, 0.92)');
+    lg.addColorStop(0.5, 'rgba(255, 178, 86, 0.36)');
+    lg.addColorStop(1, 'rgba(255, 178, 86, 0)');
+    ctx.fillStyle = lg;
+    ctx.beginPath();
+    ctx.arc(lx, ly - 66 * unit, 38 * unit, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#6E6B62';
+    ctx.fillRect(lx - 14 * unit, ly - 78 * unit, 28 * unit, 24 * unit);
+    ctx.fillStyle = '#FFD982';
+    ctx.fillRect(lx - 7 * unit, ly - 72 * unit, 14 * unit, 12 * unit);
+    // 笠顶
+    ctx.fillStyle = '#66635B';
+    ctx.beginPath();
+    ctx.moveTo(lx - 32 * unit, ly - 78 * unit);
+    ctx.quadraticCurveTo(lx, ly - 102 * unit, lx + 32 * unit, ly - 78 * unit);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    this._drawGroundLeaves(ctx, cw, groundY, unit, '#D95338', 14);
+    this._drawTopCanopy(ctx, cw, unit, '#5B1F19', '#9E3224', '#DF6544', canopySway, bounceY, false);
+  }
+
+  // 3) 哥斯达黎加 · 蒙特韦德云雾雨林（板根巨木、气生垂藤、层叠云雾、巨大蕨叶）
+  _drawMonteverdeScene(ctx, cw, ch, groundY, unit, t, pal, tint, canopyDark, canopyMid, canopyLight, canopySway, bounceY) {
+    this._drawHillLayer(ctx, cw, ch, ch * 0.52, 62 * unit, 0.4, '#36584D', 0.55);
+    this._drawMistBand(ctx, cw, ch * 0.54, 150 * unit, 'rgba(218, 240, 232, 0.46)');
+    this._drawHillLayer(ctx, cw, ch, ch * 0.64, 44 * unit, 1.9, '#2A4B3D', 0.78);
+    this._drawMistBand(ctx, cw, ch * 0.68, 130 * unit, 'rgba(208, 236, 224, 0.36)');
+
+    // 翡翠透光林隙
+    ctx.fillStyle = 'rgba(208, 248, 214, 0.12)';
+    const rb = Math.sin(t * 0.5) * 10 * unit;
+    ctx.beginPath();
+    ctx.moveTo(cw * 0.42 + rb, 0);
+    ctx.lineTo(cw * 0.66 + rb, 0);
+    ctx.lineTo(cw * 0.54 + rb * 0.4, ch);
+    ctx.lineTo(cw * 0.24 + rb * 0.4, ch);
+    ctx.closePath();
+    ctx.fill();
+
+    // 热带高大板根巨木（底部明显宽阔外扩）
+    const giants = [
+      { x: 0.12, w: 0.08, h: 0.84 },
+      { x: 0.88, w: 0.085, h: 0.86 },
+      { x: 0.34, w: 0.045, h: 0.72 },
+      { x: 0.68, w: 0.048, h: 0.74 },
+    ];
+    for (let i = 0; i < giants.length; i++) {
+      const tr = giants[i];
+      const tx = tr.x * cw;
+      const tw = tr.w * cw;
+      const th = tr.h * ch;
+      ctx.fillStyle = i < 2 ? '#2B3F2E' : '#364F3C';
+      ctx.beginPath();
+      ctx.moveTo(tx - tw * 1.45, groundY + 18 * unit);
+      ctx.quadraticCurveTo(tx - tw * 0.55, groundY - 90 * unit, tx - tw * 0.42, groundY - th);
+      ctx.lineTo(tx + tw * 0.42, groundY - th);
+      ctx.quadraticCurveTo(tx + tw * 0.55, groundY - 90 * unit, tx + tw * 1.45, groundY + 18 * unit);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 气生垂藤
+    ctx.save();
+    ctx.strokeStyle = '#385C3A';
+    ctx.lineWidth = Math.max(2.5, 4.5 * unit);
+    const vines = [0.22, 0.29, 0.73, 0.81];
+    for (let i = 0; i < vines.length; i++) {
+      const vx = vines[i] * cw;
+      const vl = (240 + (i % 2) * 140) * unit;
+      const sw = canopySway * 0.7 + Math.sin(t * 1.3 + i * 2) * 12 * unit;
+      ctx.beginPath();
+      ctx.moveTo(vx, 0);
+      ctx.bezierCurveTo(vx + sw, vl * 0.35, vx - sw * 0.6, vl * 0.7, vx + sw * 0.8, vl);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 地面热带腐殖苔藓地
+    const gGrad = ctx.createLinearGradient(0, groundY - 22 * unit, 0, ch);
+    gGrad.addColorStop(0, '#41613B');
+    gGrad.addColorStop(0.5, '#2E492D');
+    gGrad.addColorStop(1, '#1B2D1C');
+    ctx.fillStyle = gGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, groundY + 4 * unit);
+    ctx.bezierCurveTo(cw * 0.32, groundY - 32 * unit, cw * 0.7, groundY - 20 * unit, cw, groundY + 6 * unit);
+    ctx.lineTo(cw, ch);
+    ctx.lineTo(0, ch);
+    ctx.closePath();
+    ctx.fill();
+
+    // 左右前景硕大热带蕨叶丛
+    this._drawFernFrond(ctx, cw * 0.04, groundY + 34 * unit, 132 * unit, -0.55, '#4F7A42', '#7BA65C');
+    this._drawFernFrond(ctx, cw * 0.14, groundY + 42 * unit, 100 * unit, -0.22, '#3D6334', '#699450');
+    this._drawFernFrond(ctx, cw * 0.96, groundY + 36 * unit, 138 * unit, Math.PI + 0.52, '#4F7A42', '#7BA65C');
+    this._drawFernFrond(ctx, cw * 0.86, groundY + 42 * unit, 104 * unit, Math.PI + 0.2, '#3D6334', '#699450');
+
+    this._drawGroundLeaves(ctx, cw, groundY, unit, '#8FA35D', 9);
+    this._drawTopCanopy(ctx, cw, unit, '#234229', '#3D663E', '#6B9458', canopySway, bounceY, false);
+  }
+
+  // 4) 美国加州 · 红杉国家公园（百米直立深纵裂巨干、圣光晨雾、剑蕨林下）
+  _drawRedwoodScene(ctx, cw, ch, groundY, unit, t, pal, tint, canopyDark, canopyMid, canopyLight, canopySway, bounceY) {
+    this._drawHillLayer(ctx, cw, ch, ch * 0.56, 36 * unit, 1.2, '#5F433E', 0.55);
+    this._drawMistBand(ctx, cw, ch * 0.58, 135 * unit, 'rgba(255, 224, 192, 0.34)');
+
+    // 远景巨杉阵列
+    ctx.fillStyle = 'rgba(72, 42, 34, 0.38)';
+    for (let i = 0; i < 6; i++) {
+      const tx = ((i + 0.5) / 6) * cw;
+      const tw = (22 + (i % 3) * 8) * unit;
+      ctx.fillRect(tx - tw * 0.5, 0, tw, groundY + 10 * unit);
+    }
+
+    // 太平洋破雾晨光神圣光柱
+    ctx.fillStyle = 'rgba(255, 226, 166, 0.19)';
+    const rb = Math.sin(t * 0.38) * 14 * unit;
+    const rays = [
+      { x0: 0.22, x1: 0.38, bx0: 0.08, bx1: 0.38 },
+      { x0: 0.40, x1: 0.54, bx0: 0.34, bx1: 0.66 },
+      { x0: 0.58, x1: 0.68, bx0: 0.60, bx1: 0.86 },
+    ];
+    for (let i = 0; i < rays.length; i++) {
+      const r = rays[i];
+      ctx.beginPath();
+      ctx.moveTo(r.x0 * cw + rb, 0);
+      ctx.lineTo(r.x1 * cw + rb, 0);
+      ctx.lineTo(r.bx1 * cw + rb * 0.4, ch);
+      ctx.lineTo(r.bx0 * cw + rb * 0.4, ch);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 两侧极具压迫与治愈感的红褐深纹巨杉树干
+    const trunks = [
+      { x: 0.06, w: 0.15, shade: '#5A2B1E', hi: '#9C4D34' },
+      { x: 0.94, w: 0.155, shade: '#54261B', hi: '#944730' },
+      { x: 0.25, w: 0.075, shade: '#4D2B22', hi: '#7E412D' },
+      { x: 0.77, w: 0.078, shade: '#4D2B22', hi: '#7E412D' },
+    ];
+    for (let i = 0; i < trunks.length; i++) {
+      const tr = trunks[i];
+      const tx = tr.x * cw;
+      const tw = tr.w * cw;
+      const tg = ctx.createLinearGradient(tx - tw * 0.5, 0, tx + tw * 0.5, 0);
+      tg.addColorStop(0, tr.shade);
+      tg.addColorStop(0.65, tr.shade);
+      tg.addColorStop(1, tr.hi);
+      ctx.fillStyle = tg;
+      ctx.fillRect(tx - tw * 0.5, 0, tw, groundY + 24 * unit);
+
+      // 纵裂粗树皮沟壑纹理
+      ctx.strokeStyle = 'rgba(38, 16, 10, 0.34)';
+      ctx.lineWidth = Math.max(2, 2.5 * unit);
+      for (let g = -2; g <= 2; g++) {
+        const gx = tx + g * tw * 0.18;
+        ctx.beginPath();
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx + Math.sin(i + g) * 4 * unit, groundY + 24 * unit);
+        ctx.stroke();
+      }
+    }
+
+    // 地面厚重红杉针叶地毯
+    const gGrad = ctx.createLinearGradient(0, groundY - 18 * unit, 0, ch);
+    gGrad.addColorStop(0, '#6B422B');
+    gGrad.addColorStop(0.55, '#4E2E1E');
+    gGrad.addColorStop(1, '#2D1A11');
+    ctx.fillStyle = gGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, groundY + 8 * unit);
+    ctx.bezierCurveTo(cw * 0.3, groundY - 26 * unit, cw * 0.72, groundY - 20 * unit, cw, groundY + 6 * unit);
+    ctx.lineTo(cw, ch);
+    ctx.lineTo(0, ch);
+    ctx.closePath();
+    ctx.fill();
+
+    // 林下剑蕨丛
+    this._drawFernFrond(ctx, cw * 0.08, groundY + 28 * unit, 108 * unit, -0.45, '#586A36', '#869A4B');
+    this._drawFernFrond(ctx, cw * 0.92, groundY + 28 * unit, 112 * unit, Math.PI + 0.45, '#586A36', '#869A4B');
+
+    this._drawGroundLeaves(ctx, cw, groundY, unit, '#C9663D', 12);
+    this._drawTopCanopy(ctx, cw, unit, '#40261D', '#7C3A26', '#C26642', canopySway, bounceY, false);
+  }
+
+  // 5) 德国黑森林 · 冬夜针叶林（陡峭雪峰、尖塔状覆雪冷杉、暖窗木屋）
+  _drawBlackForestScene(ctx, cw, ch, groundY, unit, t, pal, tint, canopyDark, canopyMid, canopyLight, canopySway, bounceY) {
+    // 阿尔卑斯锯齿雪山
+    ctx.save();
+    ctx.fillStyle = '#2B3E57';
+    ctx.beginPath();
+    ctx.moveTo(0, groundY);
+    ctx.lineTo(cw * 0.14, ch * 0.48);
+    ctx.lineTo(cw * 0.30, ch * 0.57);
+    ctx.lineTo(cw * 0.52, ch * 0.44);
+    ctx.lineTo(cw * 0.74, ch * 0.56);
+    ctx.lineTo(cw * 0.90, ch * 0.46);
+    ctx.lineTo(cw, ch * 0.58);
+    ctx.lineTo(cw, groundY);
+    ctx.closePath();
+    ctx.fill();
+
+    // 雪峰亮面
+    ctx.fillStyle = 'rgba(220, 238, 252, 0.25)';
+    ctx.beginPath();
+    ctx.moveTo(cw * 0.52, ch * 0.44);
+    ctx.lineTo(cw * 0.58, ch * 0.52);
+    ctx.lineTo(cw * 0.46, ch * 0.54);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    this._drawMistBand(ctx, cw, ch * 0.62, 110 * unit, 'rgba(182, 208, 232, 0.22)');
+
+    // 远方暖光森林小木屋
+    const hx = cw * 0.22;
+    const hy = groundY - 22 * unit;
+    ctx.save();
+    ctx.fillStyle = '#2A252D';
+    ctx.fillRect(hx - 24 * unit, hy - 22 * unit, 48 * unit, 26 * unit);
+    ctx.beginPath();
+    ctx.moveTo(hx - 32 * unit, hy - 22 * unit);
+    ctx.lineTo(hx, hy - 48 * unit);
+    ctx.lineTo(hx + 32 * unit, hy - 22 * unit);
+    ctx.closePath();
+    ctx.fill();
+    // 屋顶积雪
+    ctx.fillStyle = '#DDEBF5';
+    ctx.beginPath();
+    ctx.moveTo(hx - 34 * unit, hy - 21 * unit);
+    ctx.lineTo(hx, hy - 49 * unit);
+    ctx.lineTo(hx + 34 * unit, hy - 21 * unit);
+    ctx.lineTo(hx + 24 * unit, hy - 21 * unit);
+    ctx.lineTo(hx, hy - 40 * unit);
+    ctx.lineTo(hx - 24 * unit, hy - 21 * unit);
+    ctx.closePath();
+    ctx.fill();
+    // 温暖黄光窗
+    const wg = ctx.createRadialGradient(hx, hy - 12 * unit, 2 * unit, hx, hy - 12 * unit, 42 * unit);
+    wg.addColorStop(0, 'rgba(255, 224, 134, 0.85)');
+    wg.addColorStop(0.5, 'rgba(255, 188, 92, 0.22)');
+    wg.addColorStop(1, 'rgba(255, 188, 92, 0)');
+    ctx.fillStyle = wg;
+    ctx.beginPath();
+    ctx.arc(hx, hy - 12 * unit, 42 * unit, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFE08A';
+    ctx.fillRect(hx - 6 * unit, hy - 16 * unit, 12 * unit, 10 * unit);
+    ctx.restore();
+
+    // 尖塔状覆雪冷杉群（真实针叶林剪影，彻底区别于圆团阔叶树）
+    const pines = [
+      { x: 0.08, h: 0.56, w: 0.24 },
+      { x: 0.20, h: 0.42, w: 0.18 },
+      { x: 0.78, h: 0.46, w: 0.20 },
+      { x: 0.92, h: 0.58, w: 0.25 },
+      { x: 0.36, h: 0.36, w: 0.15 },
+      { x: 0.65, h: 0.38, w: 0.16 },
+    ];
+    for (let i = 0; i < pines.length; i++) {
+      const p = pines[i];
+      this._drawSnowPine(ctx, p.x * cw, groundY + 14 * unit, p.w * cw, p.h * ch, i >= 4 ? 0.65 : 0.95);
+    }
+
+    // 冰蓝厚雪地基
+    const gGrad = ctx.createLinearGradient(0, groundY - 22 * unit, 0, ch);
+    gGrad.addColorStop(0, '#D4E4F0');
+    gGrad.addColorStop(0.45, '#A7C0D6');
+    gGrad.addColorStop(1, '#6C8AA8');
+    ctx.fillStyle = gGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, groundY + 4 * unit);
+    ctx.bezierCurveTo(cw * 0.28, groundY - 30 * unit, cw * 0.72, groundY - 24 * unit, cw, groundY + 6 * unit);
+    ctx.lineTo(cw, ch);
+    ctx.lineTo(0, ch);
+    ctx.closePath();
+    ctx.fill();
+
+    // 顶部覆雪针叶拱檐
+    this._drawTopCanopy(ctx, cw, unit, '#1D3338', '#2F4D52', '#5A7B80', canopySway * 0.45, bounceY * 0.6, true);
+  }
+
+  // 6) 日本吉野山 · 月夜樱花谷（一目千本梯田山丘、夜樱繁枝、暖色纸灯笼）
+  _drawYoshinoScene(ctx, cw, ch, groundY, unit, t, pal, tint, canopyDark, canopyMid, canopyLight, canopySway, bounceY) {
+    // 梯田状粉紫月夜樱谷丘陵
+    this._drawHillLayer(ctx, cw, ch, ch * 0.56, 40 * unit, 0.5, '#4A3A63', 0.68);
+    this._drawHillLayer(ctx, cw, ch, ch * 0.65, 34 * unit, 2.1, '#66466A', 0.8);
+    this._drawMistBand(ctx, cw, ch * 0.66, 98 * unit, 'rgba(248, 214, 232, 0.24)');
+    this._drawHillLayer(ctx, cw, ch, ch * 0.73, 28 * unit, 3.4, '#47304C', 0.92);
+
+    // 曲折深色樱木枝干 + 满树樱花云
+    for (let i = 0; i < MID_TREES.length; i++) {
+      const tr = MID_TREES[i];
+      this._drawMidTree(ctx, tr.x * cw, groundY + 12 * unit, tr.w * cw, tr.h * ch, tr.tilt * 1.4, '#2A1D2B', '#543A52', '#A86284', '#F4BED0', unit, t + i * 0.9);
+    }
+
+    // 悬垂纸灯笼暖光点缀（左右两侧安全带上方）
+    const lanterns = [
+      { x: 0.14, y: ch * 0.36 },
+      { x: 0.86, y: ch * 0.34 },
+    ];
+    for (let i = 0; i < lanterns.length; i++) {
+      const lt = lanterns[i];
+      const lx = lt.x * cw + canopySway * 0.5;
+      const ly = lt.y + Math.sin(t * 1.6 + i) * 4 * unit;
+      ctx.strokeStyle = 'rgba(72, 46, 62, 0.65)';
+      ctx.lineWidth = 2 * unit;
+      ctx.beginPath();
+      ctx.moveTo(lx, ly - 56 * unit);
+      ctx.lineTo(lx, ly - 16 * unit);
+      ctx.stroke();
+
+      const glow = ctx.createRadialGradient(lx, ly, 2 * unit, lx, ly, 58 * unit);
+      glow.addColorStop(0, 'rgba(255, 224, 186, 0.65)');
+      glow.addColorStop(0.45, 'rgba(255, 168, 192, 0.22)');
+      glow.addColorStop(1, 'rgba(255, 168, 192, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(lx, ly, 58 * unit, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#FFE4D8';
+      ctx.beginPath();
+      ctx.ellipse(lx, ly, 15 * unit, 19 * unit, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#3C2234';
+      ctx.fillRect(lx - 9 * unit, ly - 21 * unit, 18 * unit, 4 * unit);
+      ctx.fillRect(lx - 9 * unit, ly + 17 * unit, 18 * unit, 4 * unit);
+    }
+
+    // 落英草坪基座
+    const gGrad = ctx.createLinearGradient(0, groundY - 20 * unit, 0, ch);
+    gGrad.addColorStop(0, '#44354F');
+    gGrad.addColorStop(0.5, '#33253E');
+    gGrad.addColorStop(1, '#1E1529');
+    ctx.fillStyle = gGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, groundY + 4 * unit);
+    ctx.bezierCurveTo(cw * 0.28, groundY - 30 * unit, cw * 0.68, groundY - 22 * unit, cw, groundY + 6 * unit);
+    ctx.lineTo(cw, ch);
+    ctx.lineTo(0, ch);
+    ctx.closePath();
+    ctx.fill();
+
+    this._drawGroundLeaves(ctx, cw, groundY, unit, '#F7BED2', 16);
+    this._drawTopCanopy(ctx, cw, unit, '#4E2A44', '#945276', '#F2BDD0', canopySway, bounceY, false);
+  }
+
+  _drawSnowPine(ctx, cx, baseY, width, height, alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    const tiers = 4;
+    for (let i = 0; i < tiers; i++) {
+      const u = i / tiers;
+      const tierY = baseY - u * height * 0.72;
+      const tierH = height * (0.42 - u * 0.05);
+      const tierW = width * (1.0 - u * 0.22);
+      ctx.fillStyle = i % 2 === 0 ? '#1C353B' : '#244248';
+      ctx.beginPath();
+      ctx.moveTo(cx, tierY - tierH);
+      ctx.lineTo(cx - tierW * 0.5, tierY);
+      ctx.lineTo(cx + tierW * 0.5, tierY);
+      ctx.closePath();
+      ctx.fill();
+
+      // 覆雪层
+      ctx.fillStyle = 'rgba(232, 244, 252, 0.78)';
+      ctx.beginPath();
+      ctx.moveTo(cx, tierY - tierH);
+      ctx.lineTo(cx - tierW * 0.28, tierY - tierH * 0.45);
+      ctx.lineTo(cx - tierW * 0.1, tierY - tierH * 0.36);
+      ctx.lineTo(cx + tierW * 0.1, tierY - tierH * 0.46);
+      ctx.lineTo(cx + tierW * 0.28, tierY - tierH * 0.42);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  _drawFernFrond(ctx, x, y, len, angle, darkCol, lightCol) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.strokeStyle = darkCol;
+    ctx.lineWidth = Math.max(2.5, len * 0.032);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(len * 0.5, -len * 0.16, len, -len * 0.04);
+    ctx.stroke();
+
+    const pairs = 6;
+    for (let i = 1; i <= pairs; i++) {
+      const u = i / (pairs + 1);
+      const px = len * u;
+      const py = -len * 0.12 * Math.sin(u * Math.PI);
+      const leafL = len * (0.28 - u * 0.16);
+      ctx.fillStyle = i % 2 === 0 ? lightCol : darkCol;
+      ctx.beginPath();
+      ctx.ellipse(px, py - leafL * 0.45, leafL * 0.24, leafL * 0.55, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(px, py + leafL * 0.45, leafL * 0.24, leafL * 0.55, 0.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  _drawGroundLeaves(ctx, cw, groundY, unit, color, count) {
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.68;
+    for (let i = 0; i < count; i++) {
+      const lx = (((i * 113 + 35) % 92) + 4) / 100 * cw;
+      const ly = groundY + (24 + ((i * 53) % 96)) * unit;
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate((i % 2 === 0 ? 1 : -1) * (0.25 + (i % 4) * 0.14));
+      ctx.beginPath();
+      ctx.ellipse(0, 0, (11 + (i % 3) * 3) * unit, (5 + (i % 2) * 1.5) * unit, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.restore();
   }
 
@@ -667,7 +1194,7 @@ export class ForestBackdrop {
     ctx.restore();
   }
 
-  _drawMossyStump(ctx, cx, cy, unit, pal, isNight) {
+  _drawMossyStump(ctx, cx, cy, unit, pal, isNight, biomeId = 'jiangnan_grove') {
     const rw = 128 * unit;
     const rh = 34 * unit;
     const h = 76 * unit;
@@ -726,9 +1253,9 @@ export class ForestBackdrop {
       ctx.stroke();
     }
 
-    // 柔和青苔软垫（左右边缘）
-    const mossCol = isNight ? '#4A6356' : '#738C4D';
-    const mossHi = isNight ? '#688574' : '#96AF63';
+    // 柔和青苔软垫 / 黑森林积雪 / 夜樱花瓣（按生态区区分）
+    const mossCol = biomeId === 'black_forest' ? '#D6E8F4' : biomeId === 'yoshino_sakura' ? '#5E4460' : isNight ? '#4A6356' : '#738C4D';
+    const mossHi = biomeId === 'black_forest' ? '#F4FAFF' : biomeId === 'yoshino_sakura' ? '#F2BED0' : isNight ? '#688574' : '#96AF63';
     ctx.fillStyle = mossCol;
     ctx.beginPath();
     ctx.arc(cx - rw * 0.86, cy + h * 0.72, 24 * unit, 0, Math.PI * 2);
@@ -762,11 +1289,11 @@ export class ForestBackdrop {
     ctx.restore();
   }
 
-  _drawAmbientParticles(ctx, cw, ch, unit, climate, tint, pal) {
+  _drawAmbientParticles(ctx, cw, ch, unit, climate, tint, pal, biomeId = 'jiangnan_grove') {
     const pType = climate.particleType;
-    const isRain = pType === 'rain';
-    const isSnow = pType === 'snow';
-    const isSakura = Boolean(tint && tint.sakuraPetals);
+    const isRain = pType === 'rain' || biomeId === 'monteverde_cloud';
+    const isSnow = pType === 'snow' || biomeId === 'black_forest';
+    const isSakura = biomeId === 'yoshino_sakura' || Boolean(tint && tint.sakuraPetals);
 
     ctx.save();
     for (let i = 0; i < AMBIENT_POOL_SIZE; i++) {

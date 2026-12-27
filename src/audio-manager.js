@@ -132,7 +132,7 @@ function getAudioContextCtor() {
 }
 
 function resolveBgmFile(climateId) {
-  if (climateId && CLIMATE_BGM_MAP[climateId]) {
+  if (climateId && Object.prototype.hasOwnProperty.call(CLIMATE_BGM_MAP, climateId)) {
     return CLIMATE_BGM_MAP[climateId];
   }
   return 'bgm_breeze.mp3';
@@ -453,7 +453,8 @@ export class AudioManager {
     this._syncMasterGain();
     this.preloadAll();
     if (this._ambientStarted && !this._muted && !this._paused) {
-      if (this._ambientNeedsRetry || (this._bgmAudio && this._bgmAudio.paused)) {
+      const hasPausedMix = Object.values(this._mixAudios).some((a) => a && a.paused);
+      if (this._ambientNeedsRetry || (this._bgmAudio && this._bgmAudio.paused) || hasPausedMix) {
         this._syncAmbientPlayback();
       }
     }
@@ -488,10 +489,12 @@ export class AudioManager {
   }
 
   playLeafCrunch(treeId, opts = {}) {
-    const cfg = TREE_AUDIO_MAP[treeId] || TREE_AUDIO_MAP.ginkgo;
+    const cfg = treeId && Object.prototype.hasOwnProperty.call(TREE_AUDIO_MAP, treeId)
+      ? TREE_AUDIO_MAP[treeId]
+      : TREE_AUDIO_MAP.ginkgo;
     const group = cfg.sampleGroup;
     const prevIdx = this._lastVariation.get(group) || 0;
-    const idx = prevIdx === 1 ? 2 : 1;
+    const idx = (prevIdx % VARIATIONS_PER_GROUP) + 1;
     this._lastVariation.set(group, idx);
     const fileName = `${group}_${idx}.mp3`;
 
@@ -512,10 +515,22 @@ export class AudioManager {
       rate += 0.05;
       vol = Math.min(1.0, vol + 0.06);
     }
+    const comboCount = Number(opts && opts.comboCount) || 0;
+    if (comboCount > 1 && !opts.isKing) {
+      // 连击渐进微升调，增强连续捏叶的愉悦韵律感
+      rate += Math.min(0.075, (comboCount - 1) * 0.008);
+    }
+    const dryness = Number(opts && opts.drynessMultiplier) || 1.0;
+    if (dryness > 1.0) {
+      // 高干燥度树种略微清脆，低干燥度保持温润厚实
+      rate += Math.min(0.04, (dryness - 1.0) * 0.06);
+    }
     if (opts && opts.isKing) {
       rate -= 0.08;
       vol = 1.0;
     }
+    // 轻微随机抖动防听觉疲劳（合规预烘焙播放，无运行时滤波/合成）
+    rate += randRange(-0.012, 0.012);
 
     this._playBuffer(fileName, rate, vol, 'leaf_crunch', 22);
   }

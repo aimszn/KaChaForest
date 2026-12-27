@@ -53,7 +53,14 @@ function drawWrappedText(ctx, text, cx, startY, maxWidth, lineHeight, maxLines =
       lines.push(line);
       line = chars[i];
       if (lines.length >= maxLines - 1) {
-        const rest = chars.slice(i).join('');
+        let rest = chars.slice(i).join('');
+        if (ctx.measureText(rest).width > maxWidth) {
+          const restChars = Array.from(rest);
+          while (restChars.length > 0 && ctx.measureText(restChars.join('') + '…').width > maxWidth) {
+            restChars.pop();
+          }
+          rest = restChars.join('') + '…';
+        }
         lines.push(rest);
         line = '';
         break;
@@ -221,7 +228,7 @@ export function renderSharePoster(ctx, width, height, payload = {}) {
     const stats = [
       { label: '累计碎叶', val: String(storeState.totalLeavesCrunched || 0) },
       { label: '巡游星数', val: `${rank.totalStars || 0}/18` },
-      { label: '树木标本', val: `${(storeState.unlockedTrees || []).length}/14` },
+      { label: '树木标本', val: `${(storeState.unlockedTrees || []).length}/${TREES.length}` },
       { label: '成就徽章', val: `${(storeState.unlockedBadges || []).length}/${ACHIEVEMENTS.length}` },
     ];
     const gx0 = 48 * s;

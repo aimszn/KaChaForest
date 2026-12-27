@@ -239,23 +239,34 @@ export class ForestBackdrop {
     if (climateId) this.lastClimateId = climateId;
     if (bgTheme !== undefined) this.lastBgTheme = bgTheme;
 
-    // 树冠晃动阻尼弹簧
+    // 树冠晃动阻尼弹簧（含速度与微回弹）
     if (this.canopyShake > 0.001 || Math.abs(this.canopyShakeVel) > 0.001) {
-      this.canopyShake = Math.max(0, this.canopyShake - safeDt * 1.45);
+      const stiffness = 28;
+      const damping = 7.2;
+      const accel = -stiffness * this.canopyShake - damping * this.canopyShakeVel;
+      this.canopyShakeVel += accel * safeDt;
+      this.canopyShake += this.canopyShakeVel * safeDt;
+      if (Math.abs(this.canopyShake) < 0.002 && Math.abs(this.canopyShakeVel) < 0.002) {
+        this.canopyShake = 0;
+        this.canopyShakeVel = 0;
+      }
       this.canopyBounce = Math.max(0, this.canopyBounce - safeDt * 2.2);
     }
 
     const climate = getTodayClimate(this.lastClimateId);
-    const pType = climate.particleType;
-    const isRain = pType === 'rain';
-    const isSnow = pType === 'snow';
-    const shakeBoost = 1 + this.canopyShake * 2.6;
+    const tint = THEME_TINTS[this.lastBgTheme] || null;
+    const biomeId = THEME_TO_BIOME[this.lastBgTheme] || 'jiangnan_grove';
+    const { isRain, isSnow, isSakura } = this._resolveAmbientMode(climate, tint, biomeId);
+    const shakeBoost = 1 + Math.abs(this.canopyShake) * 2.6;
 
     for (let i = 0; i < AMBIENT_POOL_SIZE; i++) {
       const p = this._pool[i];
       if (isRain) {
         p.y += (0.55 + p.speed * 4.5) * safeDt;
         p.x -= 0.08 * safeDt;
+      } else if (isSakura && i % 2 === 0) {
+        p.y += (0.036 + p.speed * 0.58) * safeDt * shakeBoost;
+        p.x += (p.drift * 1.4 + Math.sin(this.time * 1.45 + p.phase) * 0.038) * safeDt;
       } else if (isSnow) {
         p.y += (0.045 + p.speed * 0.85) * safeDt * shakeBoost;
         p.x += Math.sin(this.time * 1.2 + p.phase) * 0.025 * safeDt;
@@ -275,8 +286,9 @@ export class ForestBackdrop {
 
   shakeCanopy(normX = 0.5) {
     this.canopyShake = 1.0;
+    this.canopyShakeVel = 1.6;
     this.canopyBounce = 1.0;
-    this.canopyShakeX = Math.max(0, Math.min(1, Number(normX) || 0.5));
+    this.canopyShakeX = Math.max(0, Math.min(1, Number.isFinite(Number(normX)) ? Number(normX) : 0.5));
     // 让靠近点击点的氛围微尘轻轻下抖
     for (let i = 0; i < AMBIENT_POOL_SIZE; i++) {
       const p = this._pool[i];
@@ -394,6 +406,9 @@ export class ForestBackdrop {
     } else {
       this._drawJiangnanScene(ctx, cw, ch, groundY, unit, t, pal, tint, canopyDark, canopyMid, canopyLight, canopySway, bounceY);
     }
+
+    // 7.5 斑驳林间光柱与贴地雾气纵深层（零 shadowBlur，轻量呼吸）
+    this._drawSunbeamsAndGroundMist(ctx, cw, ch, groundY, unit, t, pal, isNight, biomeId);
 
     // 8. 前景苔藓老树桩（承载盲盒，依生态区自适应青苔/积雪/樱瓣）
     if (showStump) {
@@ -1289,11 +1304,54 @@ export class ForestBackdrop {
     ctx.restore();
   }
 
-  _drawAmbientParticles(ctx, cw, ch, unit, climate, tint, pal, biomeId = 'jiangnan_grove') {
-    const pType = climate.particleType;
+  _drawSunbeamsAndGroundMist(ctx, cw, ch, groundY, unit, t, pal, isNight, biomeId) {
+    ctx.save();
+    // 斜射柔和林间光柱（3 条缓慢呼吸）
+    const beamColor = isNight ? '220, 228, 255' : biomeId === 'kyoto_arashiyama' ? '255, 220, 168' : '255, 246, 206';
+    const baseAlpha = isNight ? 0.045 : 0.085;
+    const beamOffsets = [0.22, 0.50, 0.76];
+    for (let i = 0; i < beamOffsets.length; i += 1) {
+      const pulse = 0.72 + 0.28 * Math.sin(t * 0.42 + i * 1.9);
+      const bx = cw * beamOffsets[i];
+      const topW = (54 + i * 10) * unit;
+      const botW = (118 + i * 18) * unit;
+      const slant = (isNight ? -90 : 96) * unit;
+      const grad = ctx.createLinearGradient(bx, ch * 0.05, bx + slant, groundY + 40 * unit);
+      grad.addColorStop(0, `rgba(${beamColor}, ${(baseAlpha * pulse).toFixed(3)})`);
+      grad.addColorStop(0.55, `rgba(${beamColor}, ${(baseAlpha * 0.48 * pulse).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${beamColor}, 0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(bx - topW * 0.5, ch * 0.02);
+      ctx.lineTo(bx + topW * 0.5, ch * 0.02);
+      ctx.lineTo(bx + slant + botW * 0.5, groundY + 48 * unit);
+      ctx.lineTo(bx + slant - botW * 0.5, groundY + 48 * unit);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 贴地雾气纵深渐变（突出前景树桩与飘落树叶）
+    const mistRgb = isNight ? '26, 32, 54' : biomeId === 'monteverde_cloud' ? '196, 224, 210' : '240, 236, 220';
+    const mistAlpha = biomeId === 'monteverde_cloud' ? 0.28 : isNight ? 0.16 : 0.18;
+    const mist = ctx.createLinearGradient(0, groundY - 96 * unit, 0, groundY + 52 * unit);
+    mist.addColorStop(0, `rgba(${mistRgb}, 0)`);
+    mist.addColorStop(0.55, `rgba(${mistRgb}, ${mistAlpha})`);
+    mist.addColorStop(1, `rgba(${mistRgb}, 0)`);
+    ctx.fillStyle = mist;
+    ctx.fillRect(0, groundY - 96 * unit, cw, 148 * unit);
+    ctx.restore();
+  }
+
+  _resolveAmbientMode(climate, tint, biomeId = 'jiangnan_grove') {
+    const pType = climate ? climate.particleType : 'leaves';
     const isRain = pType === 'rain' || biomeId === 'monteverde_cloud';
-    const isSnow = pType === 'snow' || biomeId === 'black_forest';
-    const isSakura = biomeId === 'yoshino_sakura' || Boolean(tint && tint.sakuraPetals);
+    const isSakura = !isRain && (biomeId === 'yoshino_sakura' || Boolean(tint && tint.sakuraPetals));
+    const isSnow = !isRain && !isSakura && (pType === 'snow' || biomeId === 'black_forest');
+    return { pType, isRain, isSnow, isSakura };
+  }
+
+  _drawAmbientParticles(ctx, cw, ch, unit, climate, tint, pal, biomeId = 'jiangnan_grove') {
+    const { pType, isRain, isSnow, isSakura } = this._resolveAmbientMode(climate, tint, biomeId);
 
     ctx.save();
     for (let i = 0; i < AMBIENT_POOL_SIZE; i++) {

@@ -22,8 +22,11 @@ export function createCloudProgress(snapshot, restore) {
     try {
       const text = JSON.stringify(snapshot());
       if (text !== savedText) {
+        if (typeof dy === 'undefined' || typeof dy?.saveArchive !== 'function') {
+          throw new Error('dy.saveArchive 不可用');
+        }
         const result = await dy.saveArchive(text);
-        if (!result.ok) throw new Error(result.message);
+        if (!result || !result.ok) throw new Error(String(result?.message || '云存档保存失败'));
         savedText = text;
         nextWrite = performance.now() + interval;
       }
@@ -44,11 +47,19 @@ export function createCloudProgress(snapshot, restore) {
     if (loaded || loading || performance.now() < nextRead) return;
     loading = true;
     try {
+      if (typeof dy === 'undefined' || typeof dy?.loadArchive !== 'function') {
+        throw new Error('dy.loadArchive 不可用');
+      }
       const result = await dy.loadArchive();
-      if (!result.ok) throw new Error(result.message);
+      if (!result || !result.ok) throw new Error(String(result?.message || '云存档读取失败'));
       if (result.exist) {
-        restore(JSON.parse(result.archive));
-        savedText = result.archive;
+        try {
+          restore(JSON.parse(result.archive));
+          savedText = result.archive;
+        } catch (parseErr) {
+          console.warn('[云存档] 远端存档数据损坏，将使用本地进度覆盖', parseErr);
+          dirty = true;
+        }
       }
       loaded = true;
       schedule();
@@ -66,7 +77,23 @@ export function createCloudProgress(snapshot, restore) {
     else void start();
   }
 
-  return { start, changed };
+  function flush() {
+    if (!loaded || !dirty || saving) return;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    void save();
+  }
+
+  function dispose() {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  }
+
+  return { start, changed, flush, dispose };
 }
 
 // 最高分可直接按较大值合并，包括云档返回前刚刚完成的一局。

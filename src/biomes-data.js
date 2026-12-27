@@ -49,7 +49,7 @@ export const BIOMES = [
     region: '美国加州',
     subtitle: '百米巨干 · 晨雾圣光',
     description: '深纵裂红褐巨杉直插云端，太平洋晨光破雾成束，林下铺满剑蕨与倒木。',
-    trees: ['redwood', 'poplar'],
+    trees: ['redwood', 'poplar', 'tulip_tree'],
     propTypes: ['pinecone', 'acorn'],
     accentColor: '#9E482A',
     badgeBg: '#F6E6DF',
@@ -88,16 +88,28 @@ for (let i = 0; i < BIOMES.length; i += 1) {
   const b = BIOMES[i];
   BIOMES_BY_ID[b.id] = b;
   for (let j = 0; j < b.trees.length; j += 1) {
-    TREE_TO_BIOME[b.trees[j]] = b.id;
+    const tid = b.trees[j];
+    if (TREE_TO_BIOME[tid] && TREE_TO_BIOME[tid] !== b.id) {
+      console.warn('[biomes-data] duplicate treeId mapping:', tid, TREE_TO_BIOME[tid], b.id);
+    }
+    TREE_TO_BIOME[tid] = b.id;
   }
 }
 
+Object.freeze(BIOMES);
+Object.freeze(BIOMES_BY_ID);
+Object.freeze(TREE_TO_BIOME);
+
 export function getBiomeById(biomeId) {
-  if (biomeId && BIOMES_BY_ID[biomeId]) return BIOMES_BY_ID[biomeId];
+  if (biomeId && Object.prototype.hasOwnProperty.call(BIOMES_BY_ID, biomeId)) {
+    return BIOMES_BY_ID[biomeId];
+  }
   return BIOMES[0];
 }
 
 export function getBiomeForTree(treeId) {
-  const id = treeId && TREE_TO_BIOME[treeId] ? TREE_TO_BIOME[treeId] : 'jiangnan_grove';
+  const id = treeId && Object.prototype.hasOwnProperty.call(TREE_TO_BIOME, treeId)
+    ? TREE_TO_BIOME[treeId]
+    : BIOMES[0].id;
   return BIOMES_BY_ID[id] || BIOMES[0];
 }

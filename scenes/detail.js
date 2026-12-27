@@ -248,7 +248,7 @@ export function createScene() {
         return true;
       }
       if (hitRect(p, achievementRects.prevPage)) {
-        setAchievementPage((session.achievementPage + 1) % 2);
+        setAchievementPage((session.achievementPage - 1 + 2) % 2);
         app.invalidate();
         return true;
       }
@@ -387,6 +387,9 @@ export function createScene() {
       hudRects = {};
       settlementRects = {};
       specimenRects = { cards: [] };
+      levelRects = {};
+      achievementRects = {};
+      shareRects = {};
       zenRects = {};
       redeemBtnRect = null;
       app = null;
@@ -471,6 +474,7 @@ export function createScene() {
 
       if (type === 'pointermove') {
         if (p.x > app.W - RIGHT_EDGE_GUARD_PX) {
+          clearGesture();
           return;
         }
         const totalDx = p.x - gesture.startP.x;
@@ -593,7 +597,7 @@ export function createScene() {
           drawWoodButton(ctx, app, redeemBtnRect, '兑换新树', {
             variant: 'gold',
             fontSize: 32,
-            subLabel: '消耗50露珠保底新树',
+            subLabel: `消耗${DEW_GUARANTEE_COST}露珠保底新树`,
           });
         } else {
           const st = app.store ? app.store.getState() : { unlockedTrees: [] };
@@ -607,8 +611,8 @@ export function createScene() {
           ctx.fill();
           ctx.fillStyle = '#5B3D1F';
           const text = unlockedCount >= TREES.length
-            ? '已集齐 14/14 全部树种 · 森林收藏家'
-            : `已收集 ${unlockedCount}/14 · 集满 5 种解锁篝火/溪流`;
+            ? `已集齐 ${TREES.length}/${TREES.length} 全部树种 · 森林收藏家`
+            : `已收集 ${unlockedCount}/${TREES.length} · 集满 5 种解锁篝火/溪流`;
           app.drawFittedText(ctx, text, app.W / 2, infoY + 1, infoW - 26, 38, {
             fontSize: 28,
             minFontSize: 20,

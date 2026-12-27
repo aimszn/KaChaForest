@@ -11,6 +11,7 @@
 import { forestBackdrop } from '../src/forest-bg.js';
 import {
   backToStump,
+  getActiveBiome,
   getActiveClimate,
   getActiveTree,
   getBlindBoxRect,
@@ -103,7 +104,13 @@ export function createScene() {
       resetPress();
       // 若从详情页专属模式（静心听声/标本音板）返回 Feed，平滑回到盲盒树桩首屏；
       // stump / opening / playing / settlement 状态原样保留，与详情页无缝共享进度。
-      if (session.mode === 'zen' || session.mode === 'specimens') {
+      if (
+        session.mode === 'zen' ||
+        session.mode === 'specimens' ||
+        session.mode === 'levels' ||
+        session.mode === 'achievements' ||
+        session.mode === 'share_preview'
+      ) {
         backToStump(app);
       }
       refreshLayout();
@@ -235,6 +242,7 @@ export function createScene() {
 
       forestBackdrop.drawFullScreenBackground(ctx, app.canvas, {
         climateId: climate.id,
+        biomeId: getActiveBiome().id,
         bgTheme: tree.visual.bgTheme,
         showStump,
         stumpX,

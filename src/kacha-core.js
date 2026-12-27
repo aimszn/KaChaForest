@@ -19,6 +19,17 @@ import {
 } from './trees-data.js';
 import { leafRenderer } from './leaf-renderer.js';
 import { forestBackdrop } from './forest-bg.js';
+import { getBiomeById, getBiomeForTree } from './biomes-data.js';
+import {
+  LEVELS,
+  evaluateLevelStars,
+  getLevelById,
+  getNextLevel,
+} from './levels-data.js';
+import {
+  evaluateNewAchievements,
+  getGrowthRank,
+} from './achievements.js';
 
 export const PARTICLE_CAP = 120;
 export const BUBBLE_CAP = 24;
@@ -251,11 +262,33 @@ let bubbleCursor = 0;
 // ---------------- 共享单例会话 ----------------
 
 export const session = {
-  mode: 'stump', // 'stump' | 'opening' | 'playing' | 'settlement' | 'zen' | 'specimens'
+  mode: 'stump', // 'stump' | 'opening' | 'playing' | 'settlement' | 'zen' | 'specimens' | 'levels' | 'achievements' | 'share_preview'
   activeTreeId: 'ginkgo',
+  activeLevelId: null,
+  activeBiomeId: 'jiangnan_grove',
   climateOverrideId: null,
   climateId: getTodayClimate().id,
   lastRenderMode: 'feed',
+  galleryTab: 'specimens', // 'specimens' | 'achievements'
+  achievementPage: 0,
+  shareState: {
+    openFrom: 'settlement',
+    cardType: 'settlement', // 'settlement' | 'achievement'
+    exportMessage: '',
+    exportTimer: 0,
+  },
+  achievementToast: {
+    badge: null,
+    timer: 0,
+  },
+  roundStats: {
+    dewDried: 0,
+    pilesBurst: 0,
+    feversTriggered: 0,
+    canopyShakes: 0,
+    frostShattered: 0,
+    kingDefeated: 0,
+  },
 
   leaves: [],
   ambientLeaves: [],
@@ -296,6 +329,17 @@ export const session = {
     leavesCrunched: 0,
     treeId: 'ginkgo',
     treeName: '银杏',
+    biomeId: 'jiangnan_grove',
+    biomeName: '江南烟雨古道',
+    levelId: null,
+    levelName: '',
+    nextLevelId: null,
+    stars: 0,
+    starBreakdown: [],
+    rewardDew: 0,
+    grantedTreeName: '',
+    newBadges: [],
+    rankInfo: null,
     newBest: false,
     metaphor: '',
     trivia: '',
@@ -303,6 +347,7 @@ export const session = {
     isDuplicate: false,
     dewGained: 0,
     unlockedCount: 0,
+    animTime: 0,
   },
 
   zen: {
@@ -355,6 +400,65 @@ export function getActiveClimate() {
 export function getActiveTree() {
   const id = session.mode === 'zen' ? session.zen.treeId : session.activeTreeId;
   return TREES_BY_ID[id] || TREES_BY_ID.ginkgo || TREES[0];
+}
+
+export function getActiveLevel() {
+  return session.activeLevelId ? getLevelById(session.activeLevelId) : null;
+}
+
+export function getActiveBiome() {
+  const lv = getActiveLevel();
+  if (lv) return getBiomeById(lv.biomeId);
+  if (session.activeBiomeId && session.mode === 'playing') return getBiomeById(session.activeBiomeId);
+  return getBiomeForTree(getActiveTree().id);
+}
+
+function getCurrentWaveSpec(waveNum) {
+  const lv = getActiveLevel();
+  const list = lv && Array.isArray(lv.waves) && lv.waves.length > 0 ? lv.waves : WAVE_SPECS;
+  return list[Math.max(0, Math.min(list.length - 1, (waveNum || 1) - 1))];
+}
+
+function resetRoundStats() {
+  session.roundStats = {
+    dewDried: 0,
+    pilesBurst: 0,
+    feversTriggered: 0,
+    canopyShakes: 0,
+    frostShattered: 0,
+    kingDefeated: 0,
+  };
+}
+
+function spawnFrostBreakFX(x, y) {
+  for (let i = 0; i < 10; i += 1) {
+    const ang = (i / 10) * Math.PI * 2 + (Math.random() - 0.5) * 0.3;
+    const spd = 120 + Math.random() * 140;
+    spawnParticle({
+      type: 'spark',
+      x,
+      y,
+      vx: Math.cos(ang) * spd,
+      vy: Math.sin(ang) * spd - 50,
+      size: 4.5 + Math.random() * 3,
+      color: i % 2 === 0 ? '#E8FAFF' : '#9ADDF5',
+      maxLife: 0.45 + Math.random() * 0.16,
+    });
+  }
+}
+
+function evaluateAndGrantBadges(app) {
+  if (!app || !app.store) return [];
+  const st = app.store.getState();
+  const { newlyUnlocked, bonusDew } = evaluateNewAchievements(st);
+  if (newlyUnlocked.length > 0 && typeof app.store.unlockBadges === 'function') {
+    app.store.unlockBadges(newlyUnlocked.map((b) => b.id), bonusDew);
+    session.achievementToast = {
+      badge: newlyUnlocked[0],
+      timer: 2.9,
+    };
+  }
+  return newlyUnlocked;
 }
 
 export function getPlayableBounds(app, box, mode = 'feed') {
@@ -627,8 +731,10 @@ function createLeafEntity(tree, bounds, opts = {}) {
   const isPinecone = Boolean(opts.isPinecone);
   const isKing = Boolean(opts.isKing);
   const isGolden = Boolean(opts.isGolden);
-  const isWet = Boolean(opts.isWet) && !isPinecone && !isKing;
+  const isFrosted = Boolean(opts.isFrosted) && !isPinecone && !isKing;
+  const isWet = Boolean(opts.isWet) && !isPinecone && !isKing && !isFrosted;
   const isBonus = Boolean(opts.isBonus);
+  const propType = opts.propType || 'pinecone';
   const baseScale = tree.leafShape.baseScale || 1.0;
 
   let scale = baseScale * (isKing ? 2.25 : 0.68 + Math.random() * 0.14);
@@ -659,6 +765,7 @@ function createLeafEntity(tree, bounds, opts = {}) {
 
   const settleY = bounds.top + 85 + Math.random() * Math.max(120, bounds.bottom - bounds.top - 165);
   const hitRadius = isKing ? 156 : Math.max(66, Math.round(74 * Math.max(0.82, scale)));
+  const speedMul = Number(opts.speedMul) || 1.0;
 
   return {
     id: nextEntityId++,
@@ -666,12 +773,12 @@ function createLeafEntity(tree, bounds, opts = {}) {
     color,
     x: spawnX,
     y: spawnY,
-    vx: (Math.random() - 0.5) * 18,
-    vy: isKing ? 0 : 62 + Math.random() * 34,
+    vx: (Math.random() - 0.5) * 18 * speedMul,
+    vy: isKing ? 0 : (62 + Math.random() * 34) * speedMul,
     settleY: isKing ? (bounds.top + bounds.bottom) / 2 : settleY,
     settled: Boolean(isKing),
     swayPhase: Math.random() * Math.PI * 2,
-    swayAmp: isKing ? 6 : 18 + Math.random() * 14,
+    swayAmp: isKing ? 6 : (18 + Math.random() * 14) * speedMul,
     rot: isKing ? 0 : (Math.random() - 0.5) * 0.9,
     vrot: isKing ? 0 : (Math.random() - 0.5) * 0.55,
     scale,
@@ -680,9 +787,12 @@ function createLeafEntity(tree, bounds, opts = {}) {
     hitRadius,
     isWet,
     wasWet: isWet,
+    isFrosted,
+    wasFrosted: isFrosted,
     isGolden,
     isKing,
     isPinecone,
+    propType,
     isThick,
     isBonus,
     maxTaps,
@@ -712,37 +822,58 @@ function ensureAmbientLeaves(app, box, mode) {
 }
 
 function spawnWaveLeaf(tree, bounds) {
+  const lv = getActiveLevel();
   const climate = getActiveClimate();
   const goldenBonus = climate.goldenChanceBonus || 0;
   const wetBonus = climate.wetChanceBonus || 0;
   const r = Math.random();
 
-  let opts = {};
-  if (session.wave === 1) {
-    // 第一波：12 片普通枯叶，建立专属 ASMR 手感
-    opts = { isWet: false, isGolden: false, isPinecone: false, forceThick: false };
+  let chosenTree = tree;
+  if (lv && lv.altTreeId && TREES_BY_ID[lv.altTreeId] && Math.random() < 0.28) {
+    chosenTree = TREES_BY_ID[lv.altTreeId];
+  }
+
+  let opts = {
+    speedMul: lv ? lv.driftSpeed : 1.0,
+    propType: lv ? lv.propType : 'pinecone',
+  };
+
+  if (lv) {
+    const waveMul = session.wave === 1 ? 0.55 : session.wave === 2 ? 1.0 : 1.15;
+    if (session.wave === 2 && session.waveSpawned === 4) {
+      opts.isPinecone = true;
+    } else if (r < (lv.frostRate || 0) * waveMul) {
+      opts.isFrosted = true;
+    } else if (r < (lv.frostRate || 0) * waveMul + (lv.wetRate || 0) * waveMul + wetBonus * 0.4) {
+      opts.isWet = true;
+    } else if (r < (lv.frostRate || 0) * waveMul + (lv.wetRate || 0) * waveMul + (lv.goldenRate || 0) * (session.wave === 3 ? 1.35 : 0.85) + goldenBonus) {
+      opts.isGolden = true;
+    } else if (Math.random() < (lv.thickRate || 0) * waveMul) {
+      opts.forceThick = true;
+    }
+  } else if (session.wave === 1) {
+    // 盲盒自由局第一波：12 片普通枯叶
+    opts.isWet = false;
   } else if (session.wave === 2) {
-    // 第二波：18 片混合落叶（厚实、露水、1-2 颗松果）
     const existingPinecones = session.leaves.filter((l) => l.isPinecone).length;
     if (session.waveSpawned === 5 || (session.waveSpawned === 13 && existingPinecones < 2)) {
-      opts = { isPinecone: true };
+      opts.isPinecone = true;
     } else if (r < 0.24 + wetBonus) {
-      opts = { isWet: true };
+      opts.isWet = true;
     } else if (r < 0.52) {
-      opts = { forceThick: true };
+      opts.forceThick = true;
     }
   } else {
-    // 第三波：15 片密集秋风落叶（含黄金脆叶，暖阳气候提升概率）
     if (r < 0.22 + goldenBonus) {
-      opts = { isGolden: true };
+      opts.isGolden = true;
     } else if (r < 0.42 + goldenBonus + Math.max(0, wetBonus * 0.6)) {
-      opts = { isWet: true };
+      opts.isWet = true;
     } else if (r < 0.64) {
-      opts = { forceThick: true };
+      opts.forceThick = true;
     }
   }
 
-  const leaf = createLeafEntity(tree, bounds, opts);
+  const leaf = createLeafEntity(chosenTree, bounds, opts);
   session.leaves.push(leaf);
   session.waveSpawned += 1;
 }
@@ -775,7 +906,8 @@ function spawnKingLeaf(tree, bounds) {
 
 function advanceWaveIfReady() {
   if (session.mode !== 'playing') return;
-  const spec = WAVE_SPECS[session.wave - 1];
+  const lv = getActiveLevel();
+  const spec = getCurrentWaveSpec(session.wave);
   if (!spec) return;
 
   if (session.waveSpawned < spec.count) return;
@@ -784,7 +916,7 @@ function advanceWaveIfReady() {
   if (session.wave < 3) {
     if (remainingWaveLeaves === 0 || session.waveCleared >= spec.count) {
       session.wave += 1;
-      const nextSpec = WAVE_SPECS[session.wave - 1];
+      const nextSpec = getCurrentWaveSpec(session.wave);
       session.waveTitle = nextSpec.title;
       session.waveTotal = nextSpec.count;
       session.waveSpawned = 0;
@@ -792,9 +924,15 @@ function advanceWaveIfReady() {
       session.waveSpawnTimer = 0.28;
       session.waveBannerTimer = 2.0;
     }
-  } else if (!session.kingSpawned && (remainingWaveLeaves === 0 || session.waveCleared >= spec.count)) {
-    const tree = getActiveTree();
-    spawnKingLeaf(tree, session.playableBounds);
+  } else if (remainingWaveLeaves === 0 || session.waveCleared >= spec.count) {
+    const needKing = lv ? Boolean(lv.hasKingFinale) : true;
+    if (needKing && !session.kingSpawned) {
+      const tree = getActiveTree();
+      spawnKingLeaf(tree, session.playableBounds);
+    } else if (!needKing && session.pendingSettlementTimer <= 0) {
+      triggerMicroShake(2.2, 0.24);
+      session.pendingSettlementTimer = 0.45;
+    }
   }
 }
 
@@ -865,6 +1003,7 @@ function computeLeafScore(leaf, tree, mode) {
   let base = 10;
   if (leaf.isPinecone) base = 35;
   else if (leaf.isGolden) base = 80;
+  else if (leaf.wasFrosted) base = 35;
   else if (leaf.wasWet) base = 25;
   else if (leaf.isThick) base = 30;
 
@@ -893,6 +1032,7 @@ function advanceComboAndFever(mode) {
       session.isFever = true;
       session.feverTimer = FEVER_DURATION;
       session.feverEnergy = 100;
+      session.roundStats.feversTriggered = (session.roundStats.feversTriggered || 0) + 1;
       const bounds = session.playableBounds;
       spawnBubble('极度酥脆 ×2!', (bounds.left + bounds.right) / 2, bounds.top + 88, {
         size: 40,
@@ -906,31 +1046,117 @@ function advanceComboAndFever(mode) {
 
 function finalizeSettlement(app) {
   const tree = getActiveTree();
+  const lv = getActiveLevel();
+  const biome = getActiveBiome();
   const stateBefore = app && app.store ? app.store.getState() : { bestScore: 0, unlockedTrees: [] };
   const newBest = session.score > (stateBefore.bestScore || 0);
 
-  if (app && app.store && typeof app.store.recordRound === 'function') {
-    app.store.recordRound({
-      treeId: tree.id,
-      score: session.score,
-      leavesCrunched: session.leavesCrunched,
+  let stars = 0;
+  let starBreakdown = [];
+  let rewardDew = 0;
+  let grantedTreeName = '';
+  let nextLevelId = null;
+
+  if (lv) {
+    const evalRes = evaluateLevelStars(lv, { score: session.score, roundStats: session.roundStats });
+    stars = evalRes.stars;
+    starBreakdown = evalRes.breakdown;
+    rewardDew = lv.rewardDew || 30;
+    const nextLv = getNextLevel(lv.id);
+    nextLevelId = nextLv ? nextLv.id : null;
+    const hadGrant = lv.grantTreeId && Array.isArray(stateBefore.unlockedTrees) && stateBefore.unlockedTrees.includes(lv.grantTreeId);
+    if (lv.grantTreeId && !hadGrant && TREES_BY_ID[lv.grantTreeId]) {
+      grantedTreeName = TREES_BY_ID[lv.grantTreeId].name;
+    }
+
+    if (app && app.store && typeof app.store.recordLevelResult === 'function') {
+      app.store.recordLevelResult({
+        levelId: lv.id,
+        levelIndex: lv.index,
+        stars,
+        score: session.score,
+        leavesCrunched: session.leavesCrunched,
+        treeId: tree.id,
+        biomeId: lv.biomeId,
+        label: lv.shortName || lv.name,
+        rewardDew,
+        grantTreeId: lv.grantTreeId,
+        roundStats: session.roundStats,
+      });
+    }
+  } else {
+    rewardDew = 10;
+    if (app && app.store && typeof app.store.recordLevelResult === 'function') {
+      app.store.recordLevelResult({
+        levelId: null,
+        levelIndex: 0,
+        stars: 1,
+        score: session.score,
+        leavesCrunched: session.leavesCrunched,
+        treeId: tree.id,
+        biomeId: biome.id,
+        label: `盲盒·${tree.name}`,
+        rewardDew,
+        grantTreeId: null,
+        roundStats: session.roundStats,
+      });
+    } else if (app && app.store && typeof app.store.recordRound === 'function') {
+      app.store.recordRound({
+        treeId: tree.id,
+        score: session.score,
+        leavesCrunched: session.leavesCrunched,
+      });
+    }
+  }
+
+  const newBadges = evaluateAndGrantBadges(app);
+  const stateAfter = app && app.store ? app.store.getState() : stateBefore;
+  const rankInfo = getGrowthRank(stateAfter);
+  const drawInfo = session.lastDraw || {};
+
+  // 庆祝礼花粒子爆发
+  const cx = app ? app.W / 2 : 360;
+  const cy = app ? app.H * 0.36 : 520;
+  for (let i = 0; i < 20; i += 1) {
+    const a = (i / 20) * Math.PI * 2;
+    const spd = 110 + Math.random() * 190;
+    spawnParticle({
+      type: 'spark',
+      x: cx,
+      y: cy,
+      vx: Math.cos(a) * spd,
+      vy: Math.sin(a) * spd - 90,
+      size: 6 + Math.random() * 3,
+      color: i % 3 === 0 ? '#FFE270' : i % 3 === 1 ? '#F7A88C' : '#A8E0A0',
+      maxLife: 1.0 + Math.random() * 0.35,
+      isGolden: i % 3 === 0,
     });
   }
-  const stateAfter = app && app.store ? app.store.getState() : stateBefore;
-  const drawInfo = session.lastDraw || {};
 
   session.settlement = {
     score: session.score,
     leavesCrunched: session.leavesCrunched,
     treeId: tree.id,
     treeName: tree.name,
+    biomeId: biome.id,
+    biomeName: biome.name,
+    levelId: lv ? lv.id : null,
+    levelName: lv ? `${lv.chapter} · ${lv.name}` : `自由盲盒 · ${tree.name}`,
+    nextLevelId,
+    stars,
+    starBreakdown,
+    rewardDew,
+    grantedTreeName,
+    newBadges,
+    rankInfo,
     newBest,
     metaphor: formatHealingMetaphor(session.leavesCrunched, tree.name, session.score),
     trivia: tree.copy.trivia,
     healingQuote: tree.copy.healingQuote,
     isDuplicate: Boolean(drawInfo.isDuplicate),
-    dewGained: drawInfo.dewGained || 0,
+    dewGained: (drawInfo.dewGained || 0) + rewardDew,
     unlockedCount: Array.isArray(stateAfter.unlockedTrees) ? stateAfter.unlockedTrees.length : 1,
+    animTime: 0,
   };
 
   session.mode = 'settlement';
@@ -971,6 +1197,7 @@ function shatterLeaf(leaf, app, mode, opts = {}) {
     if (app && typeof app.vibrate === 'function') app.vibrate('long');
     maybeEmitOnomatopoeia(app, 'burst', leaf.x, leaf.y - 20, true);
     session.kingDefeated = true;
+    session.roundStats.kingDefeated = (session.roundStats.kingDefeated || 0) + 1;
     session.pendingSettlementTimer = 0.72;
   } else {
     pts = computeLeafScore(leaf, tree, mode);
@@ -1023,6 +1250,7 @@ function burstPile(pile, app) {
   const pileBonus = 25 * count;
   if (session.mode === 'playing') {
     session.score += pileBonus;
+    session.roundStats.pilesBurst = (session.roundStats.pilesBurst || 0) + 1;
   }
   triggerMicroShake(2.6, 0.28);
   if (app && app.audio && typeof app.audio.playKingBurst === 'function') {
@@ -1056,7 +1284,9 @@ export function startBlindBoxDraw(app, useDewGuarantee = false) {
   }
 
   session.lastDraw = result;
+  session.activeLevelId = null;
   session.activeTreeId = result.treeId;
+  session.activeBiomeId = getBiomeForTree(result.treeId).id;
   session.mode = 'opening';
   session.opening = {
     phase: 'shaking',
@@ -1090,14 +1320,17 @@ export function skipOpening(app) {
 }
 
 export function startRound(app, treeId) {
+  const lv = getActiveLevel();
   const tree = TREES_BY_ID[treeId] || TREES_BY_ID[session.activeTreeId] || TREES_BY_ID.ginkgo || TREES[0];
+  const firstWave = getCurrentWaveSpec(1);
   session.activeTreeId = tree.id;
+  session.activeBiomeId = lv ? lv.biomeId : getBiomeForTree(tree.id).id;
   session.mode = 'playing';
   session.leaves = [];
   session.piles = [];
   session.wave = 1;
-  session.waveTitle = WAVE_SPECS[0].title;
-  session.waveTotal = WAVE_SPECS[0].count;
+  session.waveTitle = firstWave.title;
+  session.waveTotal = firstWave.count;
   session.waveSpawned = 0;
   session.waveCleared = 0;
   session.waveSpawnTimer = 0.08;
@@ -1116,6 +1349,7 @@ export function startRound(app, treeId) {
   session.pendingSettlementTimer = 0;
   session.hold.active = false;
   session.hold.charge = 0;
+  resetRoundStats();
 
   if (app && app.store && typeof app.store.ensureStarterTree === 'function') {
     app.store.ensureStarterTree();
@@ -1134,15 +1368,102 @@ export function startRound(app, treeId) {
   const firstLeaf = createLeafEntity(tree, bounds, {
     x: (bounds.left + bounds.right) / 2 - 60,
     y: bounds.top + 110,
+    speedMul: lv ? lv.driftSpeed : 1.0,
+    isFrosted: Boolean(lv && lv.frostRate > 0.2),
   });
   const secondLeaf = createLeafEntity(tree, bounds, {
     x: (bounds.left + bounds.right) / 2 + 78,
     y: bounds.top + 205,
+    speedMul: lv ? lv.driftSpeed : 1.0,
+    isWet: Boolean(lv && lv.wetRate > 0.25),
   });
   session.leaves.push(firstLeaf, secondLeaf);
   session.waveSpawned = 2;
 
   if (app && typeof app.invalidate === 'function') app.invalidate();
+}
+
+export function enterLevelsMode(app) {
+  session.mode = 'levels';
+  session.hold.active = false;
+  session.hold.charge = 0;
+  if (app && typeof app.invalidate === 'function') app.invalidate();
+}
+
+export function startLevel(app, levelId) {
+  const lv = getLevelById(levelId) || LEVELS[0];
+  if (!lv) return false;
+  const st = app && app.store ? app.store.getState() : { maxUnlockedLevel: 1 };
+  const maxUnlocked = Math.max(1, Number(st.maxUnlockedLevel) || 1);
+  if (lv.index > maxUnlocked) return false;
+
+  session.activeLevelId = lv.id;
+  session.activeBiomeId = lv.biomeId;
+  session.climateOverrideId = lv.climateId || null;
+  session.climateId = lv.climateId || getTodayClimate().id;
+  session.lastDraw = null;
+  startRound(app, lv.treeId);
+  return true;
+}
+
+export function enterAchievementsMode(app) {
+  session.galleryTab = 'achievements';
+  session.mode = 'achievements';
+  session.hold.active = false;
+  session.hold.charge = 0;
+  if (app && typeof app.invalidate === 'function') app.invalidate();
+}
+
+export function setAchievementPage(page) {
+  session.achievementPage = clamp(Math.floor(Number(page) || 0), 0, 1);
+}
+
+export function openSharePreview(app, cardType = 'settlement') {
+  session.shareState = {
+    openFrom: session.mode === 'share_preview' ? session.shareState.openFrom : session.mode,
+    cardType: cardType === 'achievement' ? 'achievement' : 'settlement',
+    exportMessage: '',
+    exportTimer: 0,
+  };
+  session.mode = 'share_preview';
+  session.hold.active = false;
+  session.hold.charge = 0;
+  if (app && typeof app.invalidate === 'function') app.invalidate();
+}
+
+export function toggleShareCardType(app) {
+  session.shareState.cardType = session.shareState.cardType === 'achievement' ? 'settlement' : 'achievement';
+  session.shareState.exportMessage = '';
+  if (app && typeof app.invalidate === 'function') app.invalidate();
+}
+
+export function closeSharePreview(app) {
+  const target = session.shareState.openFrom || 'stump';
+  session.mode = target === 'share_preview' ? 'stump' : target;
+  if (app && typeof app.invalidate === 'function') app.invalidate();
+}
+
+export function buildSharePayload(app) {
+  const st = app && app.store ? app.store.getState() : {};
+  const rankInfo = getGrowthRank(st);
+  const s = session.settlement || {};
+  const tree = TREES_BY_ID[s.treeId] || getActiveTree();
+  const biome = getBiomeById(s.biomeId || getActiveBiome().id);
+  return {
+    cardType: session.shareState.cardType || 'settlement',
+    biomeId: biome.id,
+    biomeName: biome.name,
+    treeId: tree.id,
+    levelName: s.levelName || biome.name,
+    score: s.score || st.bestScore || 0,
+    leavesCrunched: s.leavesCrunched || st.totalLeavesCrunched || 0,
+    stars: s.stars || 0,
+    metaphor: s.metaphor || formatHealingMetaphor(st.totalLeavesCrunched || 0, tree.name, st.bestScore || 0),
+    healingQuote: s.healingQuote || tree.copy.healingQuote,
+    rankInfo,
+    storeState: st,
+    font: app ? app.font : 'sans-serif',
+  };
 }
 
 export function enterZenMode(app, treeId) {
@@ -1218,6 +1539,8 @@ export function setSpecimenPage(page) {
 
 export function backToStump(app) {
   session.mode = 'stump';
+  session.activeLevelId = null;
+  session.activeBiomeId = getBiomeForTree(session.activeTreeId).id;
   session.leaves = [];
   session.piles = [];
   session.hold.active = false;
@@ -1283,6 +1606,19 @@ export function updateSession(dt, app, box, mode = 'feed') {
   const bounds = getPlayableBounds(app, box, mode);
   getBlindBoxRect(app, box, mode);
   getCanopyRect(app, box, mode);
+
+  // 成就解锁 Toast 与结算星级动画计时
+  if (session.achievementToast && session.achievementToast.timer > 0) {
+    session.achievementToast.timer = Math.max(0, session.achievementToast.timer - safeDt);
+    if (session.achievementToast.timer <= 0) session.achievementToast.badge = null;
+  }
+  if (session.shareState && session.shareState.exportTimer > 0) {
+    session.shareState.exportTimer = Math.max(0, session.shareState.exportTimer - safeDt);
+    if (session.shareState.exportTimer <= 0) session.shareState.exportMessage = '';
+  }
+  if (session.mode === 'settlement' && session.settlement) {
+    session.settlement.animTime = (session.settlement.animTime || 0) + safeDt;
+  }
 
   // 镜头微震衰减
   if (session.shakeTimer > 0) {
@@ -1395,7 +1731,7 @@ export function updateSession(dt, app, box, mode = 'feed') {
       }
     }
 
-    const spec = WAVE_SPECS[session.wave - 1];
+    const spec = getCurrentWaveSpec(session.wave);
     const tree = getActiveTree();
     if (spec && session.waveSpawned < spec.count && !session.kingSpawned) {
       session.waveSpawnTimer -= safeDt;
@@ -1520,12 +1856,33 @@ export function tapAt(p, app, box, mode = 'feed') {
       if (hitLeaf.isWet) {
         hitLeaf.isWet = false;
         hitLeaf.popPulse = 0.24;
+        session.roundStats.dewDried = (session.roundStats.dewDried || 0) + 1;
         spawnDewDropFX(hitLeaf.x, hitLeaf.y);
         if (app && app.audio && typeof app.audio.playDewPop === 'function') {
           app.audio.playDewPop();
         }
         if (app && typeof app.vibrate === 'function') app.vibrate();
         maybeEmitOnomatopoeia(app, 'dew', hitLeaf.x, hitLeaf.y, true);
+        if (app && typeof app.invalidate === 'function') app.invalidate();
+        return true;
+      }
+
+      // 冰霜落叶反转（黑森林冬夜特色）：第 1 次点击击碎冰霜壳，再点极脆碎裂！
+      if (hitLeaf.isFrosted) {
+        hitLeaf.isFrosted = false;
+        hitLeaf.popPulse = 0.26;
+        session.roundStats.frostShattered = (session.roundStats.frostShattered || 0) + 1;
+        spawnFrostBreakFX(hitLeaf.x, hitLeaf.y);
+        if (app && app.audio && typeof app.audio.playLeafCrunch === 'function') {
+          app.audio.playLeafCrunch('cedar', { isGolden: false });
+        }
+        if (app && typeof app.vibrate === 'function') app.vibrate();
+        spawnBubble('碎霜!', hitLeaf.x, hitLeaf.y - 24, {
+          size: 30,
+          color: '#DCF6FF',
+          maxLife: 0.72,
+          vy: -60,
+        });
         if (app && typeof app.invalidate === 'function') app.invalidate();
         return true;
       }
@@ -1568,13 +1925,18 @@ export function tapAt(p, app, box, mode = 'feed') {
     const canopy = getCanopyRect(app, box, mode);
     if (pointInRect(p, canopy)) {
       if (session.mode === 'zen' || session.canopyShakesLeft > 0) {
-        if (session.mode === 'playing') session.canopyShakesLeft -= 1;
+        if (session.mode === 'playing') {
+          session.canopyShakesLeft -= 1;
+          session.roundStats.canopyShakes = (session.roundStats.canopyShakes || 0) + 1;
+        }
         const tree = getActiveTree();
+        const lv = getActiveLevel();
         const bounds = getPlayableBounds(app, box, mode);
         const bonus = createLeafEntity(tree, bounds, {
           x: p.x + (Math.random() - 0.5) * 32,
           y: bounds.top - 10,
-          isPinecone: Math.random() < 0.48,
+          isPinecone: Math.random() < 0.55,
+          propType: lv ? lv.propType : 'pinecone',
           isGolden: Math.random() < 0.22,
           isBonus: true,
         });
@@ -1865,7 +2227,7 @@ export function renderSessionWorld(ctx, app) {
       const drawScale = l.scale * (1 + l.popPulse * 0.18);
 
       if (l.isPinecone) {
-        leafRenderer.drawPinecone(ctx, l.x, l.y, drawScale, l.rot, {
+        leafRenderer.drawProp(ctx, l.propType || 'pinecone', l.x, l.y, drawScale, l.rot, {
           holdCharge: charge,
           pulseTime: session.time,
         });
@@ -1882,6 +2244,7 @@ export function renderSessionWorld(ctx, app) {
           l.isWet,
           {
             isGolden: l.isGolden,
+            isFrosted: l.isFrosted,
             isFever: session.isFever && session.lastRenderMode === 'detail',
             isKing: l.isKing,
             holdCharge: charge,

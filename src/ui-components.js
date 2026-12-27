@@ -11,7 +11,11 @@
 
 import { RARITY_CONFIG, TREES, TREES_BY_ID } from './trees-data.js';
 import { leafRenderer } from './leaf-renderer.js';
-import { DEW_GUARANTEE_COST, WAVE_SPECS, getActiveClimate, getActiveTree } from './kacha-core.js';
+import { getBiomeById } from './biomes-data.js';
+import { LEVELS } from './levels-data.js';
+import { ACHIEVEMENTS, drawAchievementBadge, getGrowthRank } from './achievements.js';
+import { renderSharePoster } from './share-card.js';
+import { DEW_GUARANTEE_COST, WAVE_SPECS, getActiveBiome, getActiveClimate, getActiveLevel, getActiveTree } from './kacha-core.js';
 
 export const SPECIMENS_PER_PAGE = 6; // 3 页：6 (N+银杏) / 6 (R+SR) / 2 (SSR 传说古木大卡)
 
@@ -188,15 +192,15 @@ export function drawTopHud(ctx, app, session, mode = 'feed', actionsLayout = nul
   ctx.save();
 
   // 1. 详情页顶部功能胶囊行（>= 88x88）
-  if (isDetail && session.mode !== 'opening') {
+  if (isDetail && session.mode !== 'opening' && session.mode !== 'share_preview') {
     const rowY = (actionsLayout && actionsLayout.y !== undefined) ? actionsLayout.y : topY + 4;
     const gap = 10;
     const btnH = 88;
     const maxW = Math.min(band.width, 540);
     const items = [
-      { key: 'stump', label: '盲盒', active: session.mode === 'stump' || session.mode === 'playing' },
+      { key: 'levels', label: '巡游', active: session.mode === 'levels' || session.mode === 'stump' || session.mode === 'playing' },
       { key: 'zen', label: '听声', active: session.mode === 'zen' },
-      { key: 'specimens', label: '标本', active: session.mode === 'specimens' },
+      { key: 'specimens', label: '图鉴', active: session.mode === 'specimens' || session.mode === 'achievements' },
       { key: 'muted', label: muted ? '静音' : '音效', active: !muted },
     ];
     const btnW = Math.max(88, Math.floor((maxW - gap * (items.length - 1)) / items.length));
@@ -214,6 +218,7 @@ export function drawTopHud(ctx, app, session, mode = 'feed', actionsLayout = nul
       });
       rects[it.key] = r;
     }
+    rects.stump = rects.levels;
   }
 
   // 2. 局内极简波次进度条 + 解压值 + Fever 条（零倒计时！）
@@ -225,21 +230,24 @@ export function drawTopHud(ctx, app, session, mode = 'feed', actionsLayout = nul
 
     drawCreamPanel(ctx, px, panelY, panelW, panelH, 24, session.isFever ? '#E8B84E' : 'rgba(128, 92, 52, 0.32)');
 
-    const spec = WAVE_SPECS[session.wave - 1] || WAVE_SPECS[0];
+    const lv = getActiveLevel();
+    const specList = lv && Array.isArray(lv.waves) && lv.waves.length > 0 ? lv.waves : WAVE_SPECS;
+    const spec = specList[Math.max(0, Math.min(specList.length - 1, session.wave - 1))] || WAVE_SPECS[0];
     const totalInWave = session.kingSpawned ? 1 : spec.count;
     const doneInWave = session.kingSpawned ? (session.kingDefeated ? 1 : 0) : Math.min(spec.count, session.waveCleared);
     const ratio = totalInWave > 0 ? doneInWave / totalInWave : 0;
 
     // 左侧波次文字
     ctx.fillStyle = '#5B3D1F';
+    const biomeTag = lv ? `${lv.shortName} · ` : '';
     app.drawFittedText(
       ctx,
-      session.kingSpawned ? '树王巨叶' : `波次 ${session.wave}/3 · 剩 ${Math.max(0, totalInWave - doneInWave)}`,
-      px + panelW * 0.34,
+      session.kingSpawned ? '树王巨叶' : `${biomeTag}波次${session.wave}/3 剩${Math.max(0, totalInWave - doneInWave)}`,
+      px + panelW * 0.37,
       panelY + 30,
-      panelW * 0.56,
+      panelW * 0.64,
       36,
-      { fontSize: 28, minFontSize: 22, fontWeight: 'bold', fontFamily: app.font, maxLines: 1 }
+      { fontSize: 26, minFontSize: 20, fontWeight: 'bold', fontFamily: app.font, maxLines: 1 }
     );
 
     // 右侧柔和解压值
@@ -324,10 +332,11 @@ export function drawTopHud(ctx, app, session, mode = 'feed', actionsLayout = nul
       maxLines: 1,
     });
 
-    // 每日气候与露珠芯片
+    // 每日气候与露珠芯片（显示当前森林生态区）
     const chipY = titleY + 60;
-    const chipText = `${climate.label} · 露珠 ${st.dewDrops || 0}`;
-    const chipW = Math.min(band.width, 356);
+    const curBiome = getActiveBiome();
+    const chipText = `${curBiome.region} · ${climate.label} · 露珠 ${st.dewDrops || 0}`;
+    const chipW = Math.min(band.width, 430);
     const chipH = 52;
     const chipX = app.W / 2 - chipW / 2;
     ctx.fillStyle = 'rgba(255, 249, 236, 0.84)';
@@ -445,9 +454,29 @@ export function drawBlindBoxRevealCard(ctx, app, session) {
   ctx.restore();
 }
 
+function drawMiniStar(ctx, cx, cy, r, filled) {
+  ctx.save();
+  ctx.fillStyle = filled ? '#F2B834' : 'rgba(148, 130, 102, 0.28)';
+  ctx.strokeStyle = filled ? '#FFF2B2' : 'rgba(128, 108, 82, 0.25)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const rr = i % 2 === 0 ? r : r * 0.46;
+    const a = (i * Math.PI) / 5 - Math.PI / 2;
+    const px = cx + Math.cos(a) * rr;
+    const py = cy + Math.sin(a) * rr;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
 /**
  * 治愈结算处方卡（「森林解压处方」）：
- * 去竞技化文案、植物冷知识、治愈签文、收集进度与动作按钮。
+ * 含星级庆祝动效、成长等级进度、新解锁徽章、植物冷知识、治愈签文及分享海报入口。
  */
 export function drawSettlementPrescription(ctx, app, session, mode = 'feed') {
   const rects = {};
@@ -460,6 +489,7 @@ export function drawSettlementPrescription(ctx, app, session, mode = 'feed') {
   const canRedeem = dewDrops >= DEW_GUARANTEE_COST && unlockedCount < TREES.length;
   const s = session.settlement || {};
   const tree = TREES_BY_ID[s.treeId] || getActiveTree();
+  const rank = s.rankInfo || getGrowthRank(st);
   const safe = app.safe;
   const band = app.centeredBand(safe.top + 16, safe.bottom - 16);
 
@@ -467,63 +497,79 @@ export function drawSettlementPrescription(ctx, app, session, mode = 'feed') {
   const cardH = isDetail ? 660 : 520;
   const cardX = app.W / 2 - cardW / 2;
   const cardY = clampVal(
-    isDetail ? safe.top + 108 : safe.top + 28,
+    isDetail ? safe.top + 106 : safe.top + 28,
     safe.top + 10,
-    safe.bottom - cardH - (isDetail ? 220 : 140)
+    safe.bottom - cardH - (isDetail ? 236 : 140)
   );
 
   ctx.save();
-  drawCreamPanel(ctx, cardX, cardY, cardW, cardH, 34, 'rgba(134, 98, 52, 0.42)');
+  drawCreamPanel(ctx, cardX, cardY, cardW, cardH, 34, s.stars >= 3 ? '#E6B442' : 'rgba(134, 98, 52, 0.42)');
 
-  // 处方抬头
+  // 处方抬头 / 关卡名称
   ctx.fillStyle = '#56783A';
-  app.drawFittedText(ctx, '森林解压处方', app.W / 2, cardY + 50, cardW - 48, 52, {
-    fontSize: 40,
-    minFontSize: 32,
+  app.drawFittedText(ctx, s.levelName || '森林解压处方', app.W / 2, cardY + 46, cardW - 48, 48, {
+    fontSize: 36,
+    minFontSize: 26,
     fontWeight: 'bold',
     fontFamily: app.font,
     maxLines: 1,
   });
 
-  // 细分割线
-  ctx.strokeStyle = 'rgba(134, 98, 52, 0.24)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(cardX + 36, cardY + 86);
-  ctx.lineTo(cardX + cardW - 36, cardY + 86);
-  ctx.stroke();
+  // 1-3 金星逐颗弹出庆祝动效
+  const animT = Number(s.animTime) || 1;
+  if (s.stars > 0) {
+    for (let i = 0; i < 3; i++) {
+      const pop = clampVal((animT - i * 0.16) / 0.25, 0, 1);
+      const scale = i < s.stars ? (0.4 + Math.sin(pop * Math.PI * 0.65) * 0.72) : 1.0;
+      const sx = app.W / 2 + (i - 1) * 56;
+      const sy = cardY + 90;
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.scale(scale, scale);
+      drawMiniStar(ctx, 0, 0, 20, i < s.stars);
+      ctx.restore();
+    }
+  } else {
+    ctx.strokeStyle = 'rgba(134, 98, 52, 0.24)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cardX + 36, cardY + 86);
+    ctx.lineTo(cardX + cardW - 36, cardY + 86);
+    ctx.stroke();
+  }
 
   // 小叶片印章 + 大解压值
-  leafRenderer.drawLeaf(ctx, tree.id, tree.visual.leafColors[0], cardX + 94, cardY + 158, 0.56, -0.18, 0, false, {
+  leafRenderer.drawLeaf(ctx, tree.id, tree.visual.leafColors[0], cardX + 94, cardY + 170, 0.56, -0.18, 0, false, {
     shadowAlpha: 0.14,
   });
   ctx.fillStyle = '#B87222';
-  app.drawFittedText(ctx, `${s.score || 0}`, app.W / 2 + 24, cardY + 144, cardW - 180, 66, {
-    fontSize: 56,
+  app.drawFittedText(ctx, `${s.score || 0}`, app.W / 2 + 24, cardY + 158, cardW - 180, 62, {
+    fontSize: 54,
     minFontSize: 38,
     fontWeight: 'bold',
     fontFamily: app.font,
     maxLines: 1,
   });
+  const rewardNote = s.rewardDew ? ` +${s.rewardDew}露珠` : '';
   ctx.fillStyle = '#7C5D3B';
   app.drawFittedText(
     ctx,
-    `捏碎 ${s.leavesCrunched || 0} 片 · 露珠 ${dewDrops} · 收集 ${unlockedCount}/14`,
+    `捏碎${s.leavesCrunched || 0}片${rewardNote} · 收集${unlockedCount}/14`,
     app.W / 2 + 24,
-    cardY + 194,
+    cardY + 204,
     cardW - 160,
-    40,
-    { fontSize: 28, minFontSize: 20, fontFamily: app.font, maxLines: 1 }
+    38,
+    { fontSize: 26, minFontSize: 19, fontFamily: app.font, maxLines: 1 }
   );
 
   // 治愈隐喻文案
   ctx.fillStyle = '#4B3118';
-  app.drawFittedText(ctx, s.metaphor || '已完成今日林间深呼吸', app.W / 2, cardY + 266, cardW - 56, 84, {
+  app.drawFittedText(ctx, s.metaphor || '已完成今日林间深呼吸', app.W / 2, cardY + 272, cardW - 56, 74, {
     fontSize: 28,
-    minFontSize: 22,
+    minFontSize: 21,
     fontWeight: 'bold',
     fontFamily: app.font,
-    lineHeight: 1.28,
+    lineHeight: 1.24,
     maxLines: 2,
   });
 
@@ -531,7 +577,7 @@ export function drawSettlementPrescription(ctx, app, session, mode = 'feed') {
   const noteX = cardX + 26;
   const noteW = cardW - 52;
   const noteY = cardY + 324;
-  const noteH = isDetail ? 132 : 108;
+  const noteH = isDetail ? 120 : 108;
   ctx.fillStyle = 'rgba(130, 152, 102, 0.14)';
   roundRectPath(ctx, noteX, noteY, noteW, noteH, 20);
   ctx.fill();
@@ -540,18 +586,50 @@ export function drawSettlementPrescription(ctx, app, session, mode = 'feed') {
     fontSize: 28,
     minFontSize: 20,
     fontFamily: app.font,
-    lineHeight: 1.28,
+    lineHeight: 1.26,
     maxLines: 3,
   });
 
   if (isDetail) {
+    // 疗愈师等级进度条 + 新解锁提示
+    const rx = cardX + 28;
+    const rw = cardW - 56;
+    const ry = cardY + 462;
+    ctx.fillStyle = 'rgba(200, 152, 68, 0.16)';
+    roundRectPath(ctx, rx, ry, rw, 54, 18);
+    ctx.fill();
+    ctx.fillStyle = rank.color || '#8BA888';
+    roundRectPath(ctx, rx + 8, ry + 8, 146, 38, 14);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    app.drawFittedText(ctx, `Lv.${rank.level} ${rank.title}`, rx + 81, ry + 28, 134, 30, {
+      fontSize: 20,
+      minFontSize: 16,
+      fontWeight: 'bold',
+      fontFamily: app.font,
+      maxLines: 1,
+    });
+    const bonusLine = (s.newBadges && s.newBadges.length > 0)
+      ? `新徽章：${s.newBadges[0].title}!`
+      : s.grantedTreeName
+        ? `解锁树种：${s.grantedTreeName}!`
+        : `成长经验 ${rank.xp} · 总星 ${rank.totalStars}/18`;
+    ctx.fillStyle = '#6B4820';
+    app.drawFittedText(ctx, bonusLine, rx + rw * 0.68, ry + 28, rw * 0.56, 34, {
+      fontSize: 22,
+      minFontSize: 17,
+      fontWeight: 'bold',
+      fontFamily: app.font,
+      maxLines: 1,
+    });
+
     // 治愈签文
     ctx.fillStyle = '#8C5B2C';
-    app.drawFittedText(ctx, `“${s.healingQuote || tree.copy.healingQuote}”`, app.W / 2, cardY + 516, cardW - 56, 78, {
+    app.drawFittedText(ctx, `“${s.healingQuote || tree.copy.healingQuote}”`, app.W / 2, cardY + 572, cardW - 56, 80, {
       fontSize: 28,
-      minFontSize: 22,
+      minFontSize: 21,
       fontFamily: app.font,
-      lineHeight: 1.25,
+      lineHeight: 1.24,
       maxLines: 2,
     });
   }
@@ -559,30 +637,49 @@ export function drawSettlementPrescription(ctx, app, session, mode = 'feed') {
   // 操作按钮区域
   const btnGap = 14;
   if (isDetail) {
-    const row1Y = cardY + cardH + 22;
+    const row1Y = cardY + cardH + 18;
     const halfW = Math.floor((cardW - btnGap) / 2);
-    rects.drawAgain = drawWoodButton(ctx, app, { x: cardX, y: row1Y, w: canRedeem ? halfW : cardW, h: 92 }, '再抽一盒', {
-      variant: 'primary',
-      fontSize: 36,
-    });
-    if (canRedeem) {
-      rects.redeemNew = drawWoodButton(ctx, app, { x: cardX + halfW + btnGap, y: row1Y, w: halfW, h: 92 }, '兑换新树', {
+    if (s.nextLevelId) {
+      rects.nextLevel = drawWoodButton(ctx, app, { x: cardX, y: row1Y, w: halfW, h: 90 }, '下一关', {
+        variant: 'primary',
+        fontSize: 34,
+      });
+      rects.share = drawWoodButton(ctx, app, { x: cardX + halfW + btnGap, y: row1Y, w: halfW, h: 90 }, '生成分享图', {
         variant: 'gold',
         fontSize: 32,
-        subLabel: '消耗50露珠',
+      });
+    } else {
+      rects.drawAgain = drawWoodButton(ctx, app, { x: cardX, y: row1Y, w: halfW, h: 90 }, '再抽一盒', {
+        variant: 'primary',
+        fontSize: 34,
+      });
+      rects.share = drawWoodButton(ctx, app, { x: cardX + halfW + btnGap, y: row1Y, w: halfW, h: 90 }, '生成分享图', {
+        variant: 'gold',
+        fontSize: 32,
       });
     }
-    const row2Y = row1Y + 108;
-    rects.zen = drawWoodButton(ctx, app, { x: cardX, y: row2Y, w: halfW, h: 88 }, '静心听声', {
+    const row2Y = row1Y + 104;
+    const thirdW = Math.floor((cardW - btnGap * 2) / 3);
+    rects.levels = drawWoodButton(ctx, app, { x: cardX, y: row2Y, w: thirdW, h: 88 }, '森林巡游', {
       variant: 'secondary',
-      fontSize: 32,
+      fontSize: 28,
     });
-    rects.specimens = drawWoodButton(ctx, app, { x: cardX + halfW + btnGap, y: row2Y, w: halfW, h: 88 }, '标本音板', {
+    rects.achievements = drawWoodButton(ctx, app, { x: cardX + thirdW + btnGap, y: row2Y, w: thirdW, h: 88 }, '成就馆', {
       variant: 'secondary',
-      fontSize: 32,
+      fontSize: 28,
     });
+    if (canRedeem) {
+      rects.redeemNew = drawWoodButton(ctx, app, { x: cardX + (thirdW + btnGap) * 2, y: row2Y, w: thirdW, h: 88 }, '兑新树', {
+        variant: 'gold',
+        fontSize: 26,
+      });
+    } else {
+      rects.zen = drawWoodButton(ctx, app, { x: cardX + (thirdW + btnGap) * 2, y: row2Y, w: thirdW, h: 88 }, '静心听声', {
+        variant: 'secondary',
+        fontSize: 28,
+      });
+    }
   } else {
-    // Feed 模式保持克制：只放一个柔和次级「再抽一盒」按钮，把视觉重心留给底部唯一主入口「开启完整解压馆」
     const btnY = cardY + cardH + 18;
     const bw = Math.min(cardW, 300);
     rects.drawAgain = drawWoodButton(ctx, app, { x: app.W / 2 - bw / 2, y: btnY, w: bw, h: 88 }, '再抽一盒', {
@@ -616,48 +713,49 @@ export function drawSpecimenSoundboard(ctx, app, session, scrollPage = 0) {
   const startX = app.W / 2 - areaW / 2;
 
   ctx.save();
-  // 标题与副标（深暖棕投影 + 圆角底衬确保在亮月/暖阳天光下清晰可读）
-  const titleText = `压花标本音板 (${unlockedCount}/14)`;
-  ctx.fillStyle = 'rgba(58, 38, 20, 0.55)';
-  app.drawFittedText(ctx, titleText, app.W / 2 + 2, safe.top + 126 + 2, areaW, 46, {
-    fontSize: 36,
-    minFontSize: 28,
-    fontWeight: 'bold',
-    fontFamily: app.font,
-    maxLines: 1,
+  // 图鉴顶部子切换（压花标本 / 成就成长）
+  const toggleY = safe.top + 108;
+  const tabW = Math.floor((areaW - 14) / 2);
+  rects.tabSpecimens = drawWoodButton(ctx, app, { x: startX, y: toggleY, w: tabW, h: 88 }, '压花标本', {
+    variant: 'pill',
+    active: true,
+    fontSize: 28,
+    radius: 26,
   });
-  ctx.fillStyle = '#FFF9E8';
-  app.drawFittedText(ctx, titleText, app.W / 2, safe.top + 126, areaW, 46, {
-    fontSize: 36,
-    minFontSize: 28,
-    fontWeight: 'bold',
-    fontFamily: app.font,
-    maxLines: 1,
+  rects.tabAchievements = drawWoodButton(ctx, app, { x: startX + tabW + 14, y: toggleY, w: tabW, h: 88 }, '成就成长', {
+    variant: 'pill',
+    active: false,
+    fontSize: 28,
+    radius: 26,
   });
 
-  const subPillW = Math.min(areaW, 470);
-  const subPillH = 42;
+  // 紧凑深棕底衬副标胶囊
+  const subPillW = Math.min(areaW, 480);
+  const subPillH = 40;
   const subPillX = app.W / 2 - subPillW / 2;
-  const subPillY = safe.top + 170 - subPillH / 2;
+  const subPillY = toggleY + 98;
   ctx.fillStyle = 'rgba(74, 52, 34, 0.78)';
-  roundRectPath(ctx, subPillX, subPillY, subPillW, subPillH, 21);
+  roundRectPath(ctx, subPillX, subPillY, subPillW, subPillH, 20);
   ctx.fill();
   ctx.fillStyle = '#FFF8E6';
-  app.drawFittedText(ctx, '轻点已解锁叶片，随时听 ASMR 脆响', app.W / 2, safe.top + 170, subPillW - 28, subPillH - 8, {
-    fontSize: 28,
-    minFontSize: 20,
-    fontFamily: app.font,
-    maxLines: 1,
-  });
+  app.drawFittedText(
+    ctx,
+    `压花标本音板 (${unlockedCount}/14) · 轻点叶片听脆响`,
+    app.W / 2,
+    subPillY + subPillH / 2 + 1,
+    subPillW - 24,
+    subPillH - 8,
+    { fontSize: 24, minFontSize: 18, fontWeight: 'bold', fontFamily: app.font, maxLines: 1 }
+  );
 
   // 2 列网格
   const cols = 2;
   const gapX = 16;
-  const gapY = 16;
+  const gapY = 14;
   const cardW = Math.floor((areaW - gapX) / cols);
-  const gridTop = safe.top + 198;
+  const gridTop = subPillY + subPillH + 14;
   const isLegendPage = slice.length <= 2;
-  const cardH = isLegendPage ? 310 : 196;
+  const cardH = isLegendPage ? 290 : 182;
 
   for (let i = 0; i < slice.length; i += 1) {
     const tree = slice[i];
@@ -877,6 +975,359 @@ export function drawZenControls(ctx, app, session) {
 
   ctx.restore();
   return rects;
+}
+
+/**
+ * 6 大世界森林巡游关卡地图（2×3 卡片 + 每日盲盒入口）。
+ */
+export function drawLevelMap(ctx, app, session) {
+  const rects = { levels: [] };
+  if (!ctx || !app) return rects;
+
+  const st = app.store ? app.store.getState() : { levelStars: {}, maxUnlockedLevel: 1, dewDrops: 0 };
+  const maxUnlocked = Math.max(1, Number(st.maxUnlockedLevel) || 1);
+  const levelStars = st.levelStars || {};
+  const safe = app.safe;
+  const band = app.centeredBand(safe.top + 96, safe.bottom - 18);
+  const areaW = Math.min(band.width, 536);
+  const startX = app.W / 2 - areaW / 2;
+
+  ctx.save();
+  const hdrW = Math.min(areaW, 460);
+  ctx.fillStyle = 'rgba(54, 38, 22, 0.76)';
+  roundRectPath(ctx, app.W / 2 - hdrW / 2, safe.top + 106, hdrW, 50, 25);
+  ctx.fill();
+  ctx.fillStyle = '#FFF8E6';
+  app.drawFittedText(ctx, '世界森林巡游 · 选择解压目的地', app.W / 2, safe.top + 132, hdrW - 24, 38, {
+    fontSize: 28,
+    minFontSize: 20,
+    fontWeight: 'bold',
+    fontFamily: app.font,
+    maxLines: 1,
+  });
+
+  const cols = 2;
+  const gapX = 16;
+  const gapY = 16;
+  const cardW = Math.floor((areaW - gapX) / cols);
+  const cardH = 204;
+  const gridTop = safe.top + 174;
+
+  for (let i = 0; i < LEVELS.length; i += 1) {
+    const lv = LEVELS[i];
+    const biome = getBiomeById(lv.biomeId);
+    const unlocked = lv.index <= maxUnlocked;
+    const stars = Number(levelStars[lv.id]) || 0;
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const cx = startX + col * (cardW + gapX);
+    const cy = gridTop + row * (cardH + gapY);
+
+    drawCreamPanel(ctx, cx, cy, cardW, cardH, 26, unlocked ? biome.accentColor : 'rgba(130, 118, 102, 0.3)');
+
+    ctx.fillStyle = unlocked ? biome.accentColor : 'rgba(138, 128, 116, 0.42)';
+    roundRectPath(ctx, cx + 10, cy + 10, cardW - 20, 42, 16);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    app.drawFittedText(ctx, `${lv.chapter} · ${biome.region}`, cx + cardW / 2, cy + 32, cardW - 36, 32, {
+      fontSize: 22,
+      minFontSize: 16,
+      fontWeight: 'bold',
+      fontFamily: app.font,
+      maxLines: 1,
+    });
+
+    ctx.fillStyle = unlocked ? '#4B3118' : '#8C8070';
+    app.drawFittedText(ctx, lv.shortName, cx + cardW / 2, cy + 86, cardW - 24, 38, {
+      fontSize: 28,
+      minFontSize: 20,
+      fontWeight: 'bold',
+      fontFamily: app.font,
+      maxLines: 1,
+    });
+    ctx.fillStyle = unlocked ? '#7A5D3B' : '#9E9282';
+    app.drawFittedText(ctx, unlocked ? lv.tagline : `通关第 ${lv.index - 1} 章解锁`, cx + cardW / 2, cy + 122, cardW - 24, 30, {
+      fontSize: 20,
+      minFontSize: 15,
+      fontFamily: app.font,
+      maxLines: 1,
+    });
+
+    for (let sIdx = 0; sIdx < 3; sIdx++) {
+      drawMiniStar(ctx, cx + cardW / 2 + (sIdx - 1) * 38, cy + 166, 14, sIdx < stars);
+    }
+
+    rects.levels.push({ levelId: lv.id, unlocked, x: cx, y: cy, w: cardW, h: cardH });
+  }
+
+  const footY = gridTop + cardH * 3 + gapY * 2 + 22;
+  const footGap = 14;
+  const footW = Math.floor((areaW - footGap) / 2);
+  rects.blindBox = drawWoodButton(ctx, app, { x: startX, y: footY, w: footW, h: 92 }, '每日盲盒', {
+    variant: 'gold',
+    fontSize: 32,
+  });
+  rects.achievements = drawWoodButton(ctx, app, { x: startX + footW + footGap, y: footY, w: footW, h: 92 }, '成就成长', {
+    variant: 'secondary',
+    fontSize: 32,
+  });
+
+  ctx.restore();
+  return rects;
+}
+
+/**
+ * 成就徽章与治愈师成长记录页（支持分页浏览 12 枚徽章 + 生成成就分享图）。
+ */
+export function drawAchievementsGallery(ctx, app, session) {
+  const rects = {};
+  if (!ctx || !app) return rects;
+
+  const st = app.store ? app.store.getState() : { unlockedBadges: [], unlockedTrees: [], totalLeavesCrunched: 0, growthHistory: [] };
+  const rank = getGrowthRank(st);
+  const ownedSet = new Set(Array.isArray(st.unlockedBadges) ? st.unlockedBadges : []);
+  const safe = app.safe;
+  const band = app.centeredBand(safe.top + 96, safe.bottom - 18);
+  const areaW = Math.min(band.width, 536);
+  const startX = app.W / 2 - areaW / 2;
+
+  ctx.save();
+  const toggleY = safe.top + 108;
+  const tabW = Math.floor((areaW - 14) / 2);
+  rects.tabSpecimens = drawWoodButton(ctx, app, { x: startX, y: toggleY, w: tabW, h: 88 }, '压花标本', {
+    variant: 'pill',
+    active: false,
+    fontSize: 28,
+    radius: 26,
+  });
+  rects.tabAchievements = drawWoodButton(ctx, app, { x: startX + tabW + 14, y: toggleY, w: tabW, h: 88 }, '成就成长', {
+    variant: 'pill',
+    active: true,
+    fontSize: 28,
+    radius: 26,
+  });
+
+  const rankY = toggleY + 104;
+  drawCreamPanel(ctx, startX, rankY, areaW, 132, 26, rank.color || '#8BA888');
+  ctx.fillStyle = rank.color || '#8BA888';
+  roundRectPath(ctx, startX + 20, rankY + 18, 166, 42, 18);
+  ctx.fill();
+  ctx.fillStyle = '#FFFFFF';
+  app.drawFittedText(ctx, `Lv.${rank.level} ${rank.title}`, startX + 103, rankY + 40, 152, 32, {
+    fontSize: 24,
+    minFontSize: 18,
+    fontWeight: 'bold',
+    fontFamily: app.font,
+    maxLines: 1,
+  });
+  ctx.fillStyle = '#5B3D1F';
+  app.drawFittedText(
+    ctx,
+    `总星 ${rank.totalStars}/18 · 徽章 ${ownedSet.size}/12 · 碎叶 ${st.totalLeavesCrunched || 0}`,
+    startX + areaW * 0.68,
+    rankY + 40,
+    areaW * 0.56,
+    34,
+    { fontSize: 22, minFontSize: 16, fontWeight: 'bold', fontFamily: app.font, maxLines: 1 }
+  );
+
+  const barX = startX + 24;
+  const barY = rankY + 80;
+  const barW = areaW - 48;
+  ctx.fillStyle = 'rgba(130, 100, 62, 0.2)';
+  roundRectPath(ctx, barX, barY, barW, 18, 9);
+  ctx.fill();
+  ctx.fillStyle = rank.color || '#8BA888';
+  roundRectPath(ctx, barX, barY, Math.max(18, barW * rank.progress), 18, 9);
+  ctx.fill();
+  ctx.fillStyle = '#7A5D3B';
+  const xpNote = rank.nextTitle ? `XP ${rank.xp}/${rank.nextMinXp} · 下一阶「${rank.nextTitle}」` : `已达最高阶 · XP ${rank.xp}`;
+  app.drawFittedText(ctx, xpNote, app.W / 2, barY + 34, barW, 26, {
+    fontSize: 20,
+    minFontSize: 16,
+    fontFamily: app.font,
+    maxLines: 1,
+  });
+
+  const page = clampVal(Math.floor(Number(session.achievementPage) || 0), 0, 1);
+  const slice = ACHIEVEMENTS.slice(page * 6, page * 6 + 6);
+  const cols = 3;
+  const gapX = 12;
+  const gapY = 12;
+  const cardW = Math.floor((areaW - gapX * 2) / cols);
+  const cardH = 168;
+  const gridTop = rankY + 150;
+
+  for (let i = 0; i < slice.length; i += 1) {
+    const b = slice[i];
+    const unlocked = ownedSet.has(b.id);
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const cx = startX + col * (cardW + gapX);
+    const cy = gridTop + row * (cardH + gapY);
+
+    drawCreamPanel(ctx, cx, cy, cardW, cardH, 22, unlocked ? b.color : 'rgba(130, 118, 102, 0.25)');
+    drawAchievementBadge(ctx, b, cx + cardW / 2, cy + 56, 36, unlocked, session.time);
+    ctx.fillStyle = unlocked ? '#4B3118' : '#8C8070';
+    app.drawFittedText(ctx, b.title, cx + cardW / 2, cy + 112, cardW - 14, 30, {
+      fontSize: 24,
+      minFontSize: 18,
+      fontWeight: 'bold',
+      fontFamily: app.font,
+      maxLines: 1,
+    });
+    ctx.fillStyle = unlocked ? '#7A5D3B' : '#9E9282';
+    app.drawFittedText(ctx, b.desc, cx + cardW / 2, cy + 144, cardW - 20, 28, {
+      fontSize: 18,
+      minFontSize: 13,
+      fontFamily: app.font,
+      maxLines: 1,
+    });
+  }
+
+  const navY = gridTop + cardH * 2 + gapY + 18;
+  const smallW = 132;
+  rects.prevPage = drawWoodButton(ctx, app, { x: startX, y: navY, w: smallW, h: 88 }, '上一页', {
+    variant: 'secondary',
+    fontSize: 26,
+  });
+  rects.shareProfile = drawWoodButton(
+    ctx,
+    app,
+    { x: startX + smallW + 12, y: navY, w: areaW - smallW * 2 - 24, h: 88 },
+    '生成分享图',
+    { variant: 'gold', fontSize: 28 }
+  );
+  rects.nextPage = drawWoodButton(ctx, app, { x: startX + areaW - smallW, y: navY, w: smallW, h: 88 }, '下一页', {
+    variant: 'secondary',
+    fontSize: 26,
+  });
+
+  const hist = Array.isArray(st.growthHistory) ? st.growthHistory : [];
+  const histY = navY + 104;
+  ctx.fillStyle = 'rgba(54, 38, 22, 0.72)';
+  roundRectPath(ctx, startX, histY, areaW, 56, 20);
+  ctx.fill();
+  ctx.fillStyle = '#FFF6DC';
+  const hText = hist.length > 0
+    ? `最近旅途：${hist[0].label} · ${hist[0].score}分 · ${'★'.repeat(hist[0].stars || 1)}`
+    : '完成任意森林关卡，在此记录你的治愈旅途';
+  app.drawFittedText(ctx, hText, app.W / 2, histY + 29, areaW - 24, 38, {
+    fontSize: 22,
+    minFontSize: 16,
+    fontFamily: app.font,
+    maxLines: 1,
+  });
+
+  ctx.restore();
+  return rects;
+}
+
+/**
+ * 分享海报页内预览与导出控制层。
+ */
+export function drawSharePreviewOverlay(ctx, app, session, payload) {
+  const rects = {};
+  if (!ctx || !app) return rects;
+
+  const safe = app.safe;
+  const band = app.centeredBand(safe.top + 16, safe.bottom - 16);
+
+  ctx.save();
+  app.resetTransform(ctx);
+  ctx.fillStyle = 'rgba(28, 20, 14, 0.62)';
+  ctx.fillRect(0, 0, app.canvas.width, app.canvas.height);
+  app.applyDesignTransform(ctx);
+
+  const maxPosterH = Math.max(480, safe.bottom - safe.top - 220);
+  const maxPosterW = Math.min(band.width, 470);
+  let pw = maxPosterW;
+  let ph = Math.round((pw * 16) / 9);
+  if (ph > maxPosterH) {
+    ph = maxPosterH;
+    pw = Math.round((ph * 9) / 16);
+  }
+  const px = Math.round(app.W / 2 - pw / 2);
+  const py = Math.round(safe.top + 18 + Math.max(0, (maxPosterH - ph) / 2));
+
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+  roundRectPath(ctx, px + 6, py + 10, pw, ph, 20);
+  ctx.fill();
+
+  ctx.save();
+  ctx.translate(px, py);
+  renderSharePoster(ctx, pw, ph, payload);
+  ctx.strokeStyle = 'rgba(255, 240, 200, 0.72)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(0, 0, pw, ph);
+  ctx.restore();
+
+  if (session.shareState && session.shareState.exportMessage) {
+    const msgY = py + ph + 14;
+    const msgW = Math.min(band.width, 480);
+    ctx.fillStyle = 'rgba(72, 108, 52, 0.92)';
+    roundRectPath(ctx, app.W / 2 - msgW / 2, msgY, msgW, 48, 24);
+    ctx.fill();
+    ctx.fillStyle = '#FFFDF4';
+    app.drawFittedText(ctx, session.shareState.exportMessage, app.W / 2, msgY + 25, msgW - 24, 34, {
+      fontSize: 24,
+      minFontSize: 18,
+      fontWeight: 'bold',
+      fontFamily: app.font,
+      maxLines: 1,
+    });
+  }
+
+  const btnY = safe.bottom - 108;
+  const areaW = Math.min(band.width, 536);
+  const bx0 = app.W / 2 - areaW / 2;
+  const gap = 12;
+  const bw = Math.floor((areaW - gap * 2) / 3);
+  rects.switchType = drawWoodButton(
+    ctx,
+    app,
+    { x: bx0, y: btnY, w: bw, h: 92 },
+    session.shareState.cardType === 'achievement' ? '看处方卡' : '看成就卡',
+    { variant: 'secondary', fontSize: 26 }
+  );
+  rects.savePoster = drawWoodButton(ctx, app, { x: bx0 + bw + gap, y: btnY, w: bw, h: 92 }, '保存海报', {
+    variant: 'gold',
+    fontSize: 28,
+  });
+  rects.close = drawWoodButton(ctx, app, { x: bx0 + (bw + gap) * 2, y: btnY, w: bw, h: 92 }, '返回', {
+    variant: 'primary',
+    fontSize: 30,
+  });
+
+  ctx.restore();
+  return rects;
+}
+
+/**
+ * 成就解锁瞬时轻量提示条（非弹窗，自动淡出）。
+ */
+export function drawAchievementToast(ctx, app, session) {
+  const toast = session && session.achievementToast;
+  if (!toast || !toast.badge || toast.timer <= 0) return;
+  const alpha = Math.min(1, toast.timer < 0.4 ? toast.timer / 0.4 : 1);
+  const w = Math.min(460, app.W - 140);
+  const h = 76;
+  const x = app.W / 2 - w / 2;
+  const y = (app.safe ? app.safe.top : 220) + 110;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  drawCreamPanel(ctx, x, y, w, h, 38, toast.badge.color || '#E6B84C');
+  drawAchievementBadge(ctx, toast.badge, x + 44, y + h / 2, 26, true, session.time);
+  ctx.fillStyle = '#4B3118';
+  app.drawFittedText(ctx, `解锁成就：${toast.badge.title} (+${toast.badge.dewReward || 0}露珠)`, x + w * 0.56, y + h / 2 + 1, w - 104, 40, {
+    fontSize: 26,
+    minFontSize: 18,
+    fontWeight: 'bold',
+    fontFamily: app.font,
+    maxLines: 1,
+  });
+  ctx.restore();
 }
 
 /**

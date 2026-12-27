@@ -14,33 +14,47 @@ import { TREES } from '../src/trees-data.js';
 import {
   DEW_GUARANTEE_COST,
   backToStump,
+  buildSharePayload,
+  closeSharePreview,
   cycleClimate,
   endHold,
+  enterAchievementsMode,
+  enterLevelsMode,
   enterSpecimensMode,
   enterZenMode,
+  getActiveBiome,
   getActiveClimate,
   getActiveTree,
   getBlindBoxRect,
   getCanopyRect,
   getStumpNormalizedPos,
+  openSharePreview,
   redeemDewBlindBox,
   renderSessionWorld,
   session,
+  setAchievementPage,
   setSpecimenPage,
   skipOpening,
   startBlindBoxDraw,
   startHold,
+  startLevel,
   swipeMove,
   switchZenTree,
   tapAt,
   tapSpecimenLeaf,
+  toggleShareCardType,
   updateHold,
   updateSession,
 } from '../src/kacha-core.js';
+import { exportSharePosterPng } from '../src/share-card.js';
 import {
+  drawAchievementToast,
+  drawAchievementsGallery,
   drawBlindBoxRevealCard,
+  drawLevelMap,
   drawPauseBanner,
   drawSettlementPrescription,
+  drawSharePreviewOverlay,
   drawSpecimenSoundboard,
   drawTopHud,
   drawWoodButton,
@@ -81,6 +95,9 @@ export function createScene() {
   let hudRects = {};
   let settlementRects = {};
   let specimenRects = { cards: [] };
+  let levelRects = { levels: [] };
+  let achievementRects = {};
+  let shareRects = {};
   let zenRects = {};
   let redeemBtnRect = null;
 
@@ -143,12 +160,13 @@ export function createScene() {
   }
 
   function handleHudTap(p) {
-    if (hitRect(p, hudRects.stump)) {
+    if (session.mode === 'share_preview') return false;
+    if (hitRect(p, hudRects.levels) || hitRect(p, hudRects.stump)) {
       clearGesture();
-      if (session.mode === 'stump') {
-        app.vibrate?.();
-      } else {
+      if (session.mode === 'levels') {
         backToStump(app);
+      } else {
+        enterLevelsMode(app);
       }
       return true;
     }
@@ -177,14 +195,99 @@ export function createScene() {
   }
 
   function handleModeButtonTap(p) {
+    if (session.mode === 'share_preview') {
+      if (hitRect(p, shareRects.close)) {
+        closeSharePreview(app);
+        return true;
+      }
+      if (hitRect(p, shareRects.switchType)) {
+        toggleShareCardType(app);
+        return true;
+      }
+      if (hitRect(p, shareRects.savePoster)) {
+        const res = exportSharePosterPng(buildSharePayload(app));
+        session.shareState.exportMessage = res.message || '高清海报已生成';
+        session.shareState.exportTimer = 3.2;
+        app.vibrate?.();
+        app.invalidate();
+        return true;
+      }
+      return true;
+    }
+
+    if (session.mode === 'levels') {
+      if (hitRect(p, levelRects.blindBox)) {
+        backToStump(app);
+        return true;
+      }
+      if (hitRect(p, levelRects.achievements)) {
+        enterAchievementsMode(app);
+        return true;
+      }
+      const list = levelRects.levels || [];
+      for (let i = 0; i < list.length; i += 1) {
+        const item = list[i];
+        if (hitRect(p, item)) {
+          if (item.unlocked) {
+            startLevel(app, item.levelId);
+          } else {
+            app.vibrate?.();
+          }
+          return true;
+        }
+      }
+      return true;
+    }
+
+    if (session.mode === 'achievements') {
+      if (hitRect(p, achievementRects.tabSpecimens)) {
+        enterSpecimensMode(app);
+        return true;
+      }
+      if (hitRect(p, achievementRects.tabAchievements)) {
+        return true;
+      }
+      if (hitRect(p, achievementRects.prevPage)) {
+        setAchievementPage((session.achievementPage + 1) % 2);
+        app.invalidate();
+        return true;
+      }
+      if (hitRect(p, achievementRects.nextPage)) {
+        setAchievementPage((session.achievementPage + 1) % 2);
+        app.invalidate();
+        return true;
+      }
+      if (hitRect(p, achievementRects.shareProfile)) {
+        openSharePreview(app, 'achievement');
+        return true;
+      }
+      return true;
+    }
+
     if (session.mode === 'stump' && redeemBtnRect && hitRect(p, redeemBtnRect)) {
       redeemDewBlindBox(app);
       return true;
     }
 
     if (session.mode === 'settlement') {
+      if (settlementRects.nextLevel && hitRect(p, settlementRects.nextLevel)) {
+        startLevel(app, session.settlement.nextLevelId);
+        return true;
+      }
       if (hitRect(p, settlementRects.drawAgain)) {
         startBlindBoxDraw(app, false);
+        return true;
+      }
+      if (settlementRects.share && hitRect(p, settlementRects.share)) {
+        openSharePreview(app, 'settlement');
+        return true;
+      }
+      if (settlementRects.levels && hitRect(p, settlementRects.levels)) {
+        enterLevelsMode(app);
+        return true;
+      }
+      if (settlementRects.achievements && hitRect(p, settlementRects.achievements)) {
+        enterAchievementsMode(app);
         return true;
       }
       if (settlementRects.redeemNew && hitRect(p, settlementRects.redeemNew)) {
@@ -203,6 +306,10 @@ export function createScene() {
     }
 
     if (session.mode === 'specimens') {
+      if (hitRect(p, specimenRects.tabAchievements)) {
+        enterAchievementsMode(app);
+        return true;
+      }
       if (hitRect(p, specimenRects.prevPage)) {
         setSpecimenPage((session.specimens.page + 2) % 3);
         app.invalidate();
@@ -424,14 +531,15 @@ export function createScene() {
       const { stumpX, stumpY } = getStumpNormalizedPos(app, app.box, 'detail');
       const showStump = session.mode === 'stump' || session.mode === 'opening';
       const dimAlpha =
-        session.mode === 'specimens'
-          ? 0.48
+        session.mode === 'specimens' || session.mode === 'achievements' || session.mode === 'levels'
+          ? 0.44
           : session.mode === 'settlement'
             ? 0.30
             : 0;
 
       forestBackdrop.drawFullScreenBackground(ctx, app.canvas, {
         climateId: climate.id,
+        biomeId: getActiveBiome().id,
         bgTheme: tree.visual.bgTheme,
         showStump,
         stumpX,
@@ -552,8 +660,30 @@ export function createScene() {
         redeemBtnRect = null;
         settlementRects = {};
         zenRects = {};
+        levelRects = { levels: [] };
+        achievementRects = {};
         specimenRects = drawSpecimenSoundboard(ctx, app, session, session.specimens.page);
+      } else if (session.mode === 'levels') {
+        redeemBtnRect = null;
+        settlementRects = {};
+        zenRects = {};
+        specimenRects = { cards: [] };
+        achievementRects = {};
+        levelRects = drawLevelMap(ctx, app, session);
+      } else if (session.mode === 'achievements') {
+        redeemBtnRect = null;
+        settlementRects = {};
+        zenRects = {};
+        specimenRects = { cards: [] };
+        levelRects = { levels: [] };
+        achievementRects = drawAchievementsGallery(ctx, app, session);
+      } else if (session.mode === 'share_preview') {
+        redeemBtnRect = null;
+        shareRects = drawSharePreviewOverlay(ctx, app, session, buildSharePayload(app));
       }
+
+      // 3.5. 成就解锁瞬时轻量提示条
+      drawAchievementToast(ctx, app, session);
 
       // 4. 后台切回内联暂停提示
       if (app.pausedFromBg) {

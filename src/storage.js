@@ -3,6 +3,18 @@ import { createCloudProgress } from '../cloud-progress.js';
 const LOCAL_STORAGE_KEY = 'kacha_forest_save_v1';
 const SETTING_KEYS = ['muted', 'mixCampfire', 'mixStream', 'fxStardust'];
 
+function createDefaultStats() {
+  return {
+    dewDried: 0,
+    pilesBurst: 0,
+    feversTriggered: 0,
+    canopyShakes: 0,
+    frostShattered: 0,
+    roundsCompleted: 0,
+    kingDefeated: 0,
+  };
+}
+
 function createDefaultState() {
   return {
     unlockedTrees: [],
@@ -17,6 +29,11 @@ function createDefaultState() {
     mixStream: false,
     fxStardust: false,
     preferredTreeId: 'ginkgo',
+    levelStars: {},
+    maxUnlockedLevel: 1,
+    unlockedBadges: [],
+    stats: createDefaultStats(),
+    growthHistory: [],
   };
 }
 
@@ -40,6 +57,11 @@ function cloneState(state) {
     mixStream: Boolean(state.mixStream),
     fxStardust: Boolean(state.fxStardust),
     preferredTreeId: state.preferredTreeId || 'ginkgo',
+    levelStars: { ...(state.levelStars || {}) },
+    maxUnlockedLevel: Math.max(1, Math.min(6, toSafeInt(state.maxUnlockedLevel, 1))),
+    unlockedBadges: Array.isArray(state.unlockedBadges) ? state.unlockedBadges.slice() : [],
+    stats: { ...createDefaultStats(), ...(state.stats || {}) },
+    growthHistory: Array.isArray(state.growthHistory) ? state.growthHistory.slice(0, 8) : [],
   };
 }
 
@@ -81,6 +103,52 @@ function normalizeRecord(raw) {
 
   if (typeof raw.preferredTreeId === 'string' && raw.preferredTreeId.trim()) {
     base.preferredTreeId = raw.preferredTreeId.trim();
+  }
+
+  if (raw.levelStars && typeof raw.levelStars === 'object') {
+    const keys = Object.keys(raw.levelStars);
+    for (let i = 0; i < keys.length; i += 1) {
+      const id = keys[i];
+      if (typeof id === 'string' && id.trim()) {
+        const s = Math.min(3, toSafeInt(raw.levelStars[id], 0));
+        if (s > 0) base.levelStars[id] = s;
+      }
+    }
+  }
+  base.maxUnlockedLevel = Math.max(1, Math.min(6, toSafeInt(raw.maxUnlockedLevel, 1)));
+
+  if (Array.isArray(raw.unlockedBadges)) {
+    const seenB = new Set();
+    for (let i = 0; i < raw.unlockedBadges.length; i += 1) {
+      const id = raw.unlockedBadges[i];
+      if (typeof id === 'string' && id.trim() && !seenB.has(id)) {
+        seenB.add(id);
+        base.unlockedBadges.push(id);
+      }
+    }
+  }
+
+  if (raw.stats && typeof raw.stats === 'object') {
+    const skeys = Object.keys(base.stats);
+    for (let i = 0; i < skeys.length; i += 1) {
+      const k = skeys[i];
+      base.stats[k] = toSafeInt(raw.stats[k], 0);
+    }
+  }
+
+  if (Array.isArray(raw.growthHistory)) {
+    base.growthHistory = raw.growthHistory
+      .filter((it) => it && typeof it === 'object' && typeof it.label === 'string')
+      .slice(0, 8)
+      .map((it) => ({
+        ts: toSafeInt(it.ts, 0),
+        label: String(it.label).slice(0, 20),
+        biomeId: typeof it.biomeId === 'string' ? it.biomeId : 'jiangnan_grove',
+        treeId: typeof it.treeId === 'string' ? it.treeId : 'ginkgo',
+        score: toSafeInt(it.score, 0),
+        stars: Math.min(3, toSafeInt(it.stars, 0)),
+        leaves: toSafeInt(it.leaves, 0),
+      }));
   }
 
   return base;
@@ -173,6 +241,32 @@ export function createKachaStore(onRestore) {
 
     if (!touchedPreferredTree && typeof incomingRaw?.preferredTreeId === 'string' && incomingRaw.preferredTreeId.trim()) {
       state.preferredTreeId = incoming.preferredTreeId;
+    }
+
+    const lsKeys = Object.keys(incoming.levelStars);
+    for (let i = 0; i < lsKeys.length; i += 1) {
+      const id = lsKeys[i];
+      state.levelStars[id] = Math.max(toSafeInt(state.levelStars[id], 0), incoming.levelStars[id]);
+    }
+    state.maxUnlockedLevel = Math.max(state.maxUnlockedLevel, incoming.maxUnlockedLevel);
+
+    const seenB = new Set(state.unlockedBadges);
+    for (let i = 0; i < incoming.unlockedBadges.length; i += 1) {
+      const id = incoming.unlockedBadges[i];
+      if (!seenB.has(id)) {
+        seenB.add(id);
+        state.unlockedBadges.push(id);
+      }
+    }
+
+    const stKeys = Object.keys(createDefaultStats());
+    for (let i = 0; i < stKeys.length; i += 1) {
+      const k = stKeys[i];
+      state.stats[k] = Math.max(toSafeInt(state.stats[k], 0), toSafeInt(incoming.stats[k], 0));
+    }
+
+    if (Array.isArray(incoming.growthHistory) && incoming.growthHistory.length > state.growthHistory.length) {
+      state.growthHistory = incoming.growthHistory.slice(0, 8);
     }
   }
 
@@ -282,11 +376,101 @@ export function createKachaStore(onRestore) {
     return cloneState(state);
   }
 
+  function incrementStat(key, delta = 1) {
+    if (!state.stats || !(key in state.stats)) return cloneState(state);
+    state.stats[key] = toSafeInt(state.stats[key], 0) + Math.max(1, toSafeInt(delta, 1));
+    changed();
+    return cloneState(state);
+  }
+
+  function unlockBadges(badgeIds = [], bonusDew = 0) {
+    let added = false;
+    const seen = new Set(state.unlockedBadges);
+    for (let i = 0; i < badgeIds.length; i += 1) {
+      const id = badgeIds[i];
+      if (typeof id === 'string' && id.trim() && !seen.has(id)) {
+        seen.add(id);
+        state.unlockedBadges.push(id);
+        added = true;
+      }
+    }
+    const cleanBonus = toSafeInt(bonusDew, 0);
+    if (cleanBonus > 0) {
+      state.dewDrops += cleanBonus;
+      added = true;
+    }
+    if (added) changed();
+    return cloneState(state);
+  }
+
+  function recordLevelResult({
+    levelId,
+    levelIndex = 1,
+    stars = 1,
+    score = 0,
+    leavesCrunched = 0,
+    treeId = 'ginkgo',
+    biomeId = 'jiangnan_grove',
+    label = '',
+    rewardDew = 0,
+    grantTreeId = null,
+    roundStats = null,
+  } = {}) {
+    const cleanScore = toSafeInt(score, 0);
+    const cleanLeaves = toSafeInt(leavesCrunched, 0);
+    const cleanStars = Math.max(1, Math.min(3, toSafeInt(stars, 1)));
+
+    if (cleanScore > state.bestScore) state.bestScore = cleanScore;
+    state.totalLeavesCrunched += cleanLeaves;
+    state.dewDrops += toSafeInt(rewardDew, 0);
+    state.stats.roundsCompleted = toSafeInt(state.stats.roundsCompleted, 0) + 1;
+
+    if (roundStats && typeof roundStats === 'object') {
+      const mergeKeys = ['dewDried', 'pilesBurst', 'feversTriggered', 'canopyShakes', 'frostShattered', 'kingDefeated'];
+      for (let i = 0; i < mergeKeys.length; i += 1) {
+        const k = mergeKeys[i];
+        state.stats[k] = toSafeInt(state.stats[k], 0) + toSafeInt(roundStats[k], 0);
+      }
+    }
+
+    if (typeof levelId === 'string' && levelId.trim()) {
+      const prev = toSafeInt(state.levelStars[levelId], 0);
+      state.levelStars[levelId] = Math.max(prev, cleanStars);
+      if (levelIndex >= 1 && levelIndex < 6) {
+        state.maxUnlockedLevel = Math.max(state.maxUnlockedLevel, levelIndex + 1);
+      }
+    }
+
+    if (typeof grantTreeId === 'string' && grantTreeId.trim() && !state.unlockedTrees.includes(grantTreeId)) {
+      state.unlockedTrees.push(grantTreeId);
+      state.treeCounts[grantTreeId] = Math.max(1, toSafeInt(state.treeCounts[grantTreeId], 0));
+    }
+
+    if (label) {
+      state.growthHistory.unshift({
+        ts: Date.now(),
+        label: String(label).slice(0, 20),
+        biomeId,
+        treeId,
+        score: cleanScore,
+        stars: cleanStars,
+        leaves: cleanLeaves,
+      });
+      if (state.growthHistory.length > 8) state.growthHistory.length = 8;
+    }
+
+    changed();
+    return cloneState(state);
+  }
+
   return {
     start,
     getState,
     recordDraw,
     recordRound,
+    recordLevelResult,
+    unlockBadges,
+    incrementStat,
     ensureStarterTree,
     toggleSetting,
     setPreferredTree,

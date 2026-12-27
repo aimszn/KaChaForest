@@ -840,7 +840,32 @@ export class LeafRenderer {
       }
     }
 
-    // 8. 蓄力白热裂光脉冲
+    // 8. 冰霜晶边（黑森林第5关 / 覆霜落叶）
+    if (opts.isFrosted) {
+      ctx.strokeStyle = 'rgba(218, 244, 255, 0.92)';
+      ctx.lineWidth = 4.2;
+      ctx.lineJoin = 'round';
+      ctx.stroke(leaf.outline);
+      ctx.fillStyle = 'rgba(230, 248, 255, 0.78)';
+      const crystals = [
+        { cx: -28, cy: -22, r: 5 },
+        { cx: 24, cy: -14, r: 4.5 },
+        { cx: -12, cy: 18, r: 4 },
+        { cx: 18, cy: 24, r: 3.5 },
+      ];
+      for (let i = 0; i < crystals.length; i++) {
+        const c = crystals[i];
+        ctx.beginPath();
+        ctx.moveTo(c.cx, c.cy - c.r);
+        ctx.lineTo(c.cx + c.r * 0.7, c.cy);
+        ctx.lineTo(c.cx, c.cy + c.r);
+        ctx.lineTo(c.cx - c.r * 0.7, c.cy);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // 9. 蓄力白热裂光脉冲
     if (holdCharge > 0.25) {
       ctx.strokeStyle = `rgba(255, 246, 200, ${(holdCharge - 0.25) * 1.1})`;
       ctx.lineWidth = 2 + holdCharge * 3;
@@ -983,6 +1008,157 @@ export class LeafRenderer {
     ctx.stroke();
 
     ctx.restore();
+  }
+
+  /**
+   * 绘制橡果道具（蒙特韦德云雾雨林 / 红杉林下彩蛋）。
+   */
+  drawAcorn(ctx, x, y, scale = 1, rotation = 0, opts = {}) {
+    if (!ctx) return;
+    const alpha = opts.alpha !== undefined ? opts.alpha : 1;
+    ctx.save();
+    if (alpha < 1) ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.translate(x, y);
+    ctx.rotate(rotation);
+    ctx.scale(scale, scale);
+
+    ctx.fillStyle = 'rgba(38, 24, 14, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(4, 12, 30, 38, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 光滑果仁
+    const nutGrad = ctx.createRadialGradient(-10, -2, 4, 0, 10, 38);
+    nutGrad.addColorStop(0, '#D99E54');
+    nutGrad.addColorStop(0.65, '#A06228');
+    nutGrad.addColorStop(1, '#683814');
+    ctx.fillStyle = nutGrad;
+    ctx.beginPath();
+    ctx.moveTo(-26, -6);
+    ctx.bezierCurveTo(-28, 32, -8, 48, 0, 52);
+    ctx.bezierCurveTo(8, 48, 28, 32, 26, -6);
+    ctx.closePath();
+    ctx.fill();
+
+    // 壳斗帽
+    ctx.fillStyle = '#5E3D22';
+    ctx.beginPath();
+    ctx.ellipse(0, -10, 31, 19, 0, Math.PI, 0, false);
+    ctx.quadraticCurveTo(0, 4, -31, -10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(182, 138, 86, 0.45)';
+    ctx.lineWidth = 2;
+    for (let i = -2; i <= 2; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * 11, -24);
+      ctx.lineTo(i * 9 + 2, -6);
+      ctx.stroke();
+    }
+    // 果柄
+    ctx.strokeStyle = '#4A2C16';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, -28);
+    ctx.quadraticCurveTo(6, -42, 12, -46);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /**
+   * 绘制红枫双翅果（京都岚山秋林彩蛋）。
+   */
+  drawSamara(ctx, x, y, scale = 1, rotation = 0, opts = {}) {
+    if (!ctx) return;
+    const alpha = opts.alpha !== undefined ? opts.alpha : 1;
+    ctx.save();
+    if (alpha < 1) ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.translate(x, y);
+    ctx.rotate(rotation);
+    ctx.scale(scale, scale);
+
+    ctx.fillStyle = 'rgba(196, 86, 52, 0.88)';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.bezierCurveTo(-18, -28, -58, -32, -64, -12);
+    ctx.bezierCurveTo(-60, 8, -24, 14, 0, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.bezierCurveTo(18, -28, 58, -32, 64, -12);
+    ctx.bezierCurveTo(60, 8, 24, 14, 0, 8);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(116, 40, 20, 0.42)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-4, -2);
+    ctx.lineTo(-56, -14);
+    ctx.moveTo(4, -2);
+    ctx.lineTo(56, -14);
+    ctx.stroke();
+
+    ctx.fillStyle = '#8C3820';
+    ctx.beginPath();
+    ctx.ellipse(-6, 4, 8, 6, -0.3, 0, Math.PI * 2);
+    ctx.ellipse(6, 4, 8, 6, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /**
+   * 绘制悬铃木绒球果（江南烟雨古道彩蛋）。
+   */
+  drawSeedBall(ctx, x, y, scale = 1, rotation = 0, opts = {}) {
+    if (!ctx) return;
+    const alpha = opts.alpha !== undefined ? opts.alpha : 1;
+    ctx.save();
+    if (alpha < 1) ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.translate(x, y);
+    ctx.rotate(rotation);
+    ctx.scale(scale, scale);
+
+    ctx.strokeStyle = '#6A4E2A';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(0, -24);
+    ctx.quadraticCurveTo(4, -46, -2, -58);
+    ctx.stroke();
+
+    const g = ctx.createRadialGradient(-8, -8, 4, 0, 0, 30);
+    g.addColorStop(0, '#D4B06E');
+    g.addColorStop(0.7, '#A0783C');
+    g.addColorStop(1, '#6E4C20');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, 27, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(246, 224, 174, 0.6)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * 20, Math.sin(a) * 20);
+      ctx.lineTo(Math.cos(a) * 32, Math.sin(a) * 32);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * 统一道具分发渲染（松果/橡果/双翅果/绒球果/夜樱花枝）。
+   */
+  drawProp(ctx, propType, x, y, scale = 1, rotation = 0, opts = {}) {
+    if (propType === 'acorn') return this.drawAcorn(ctx, x, y, scale, rotation, opts);
+    if (propType === 'samara') return this.drawSamara(ctx, x, y, scale, rotation, opts);
+    if (propType === 'seedball') return this.drawSeedBall(ctx, x, y, scale, rotation, opts);
+    if (propType === 'sakura_twig') return this.drawSamara(ctx, x, y, scale, rotation, opts);
+    return this.drawPinecone(ctx, x, y, scale, rotation, opts);
   }
 
   /**

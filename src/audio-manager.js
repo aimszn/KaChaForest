@@ -110,6 +110,15 @@ const MIX_FILES = {
   stream: 'mix_stream.mp3',
 };
 
+const PROP_AUDIO_MAP = {
+  seedball: { file: 'sweep_rustle.mp3', rate: 1.08, volume: 0.78, cooldownMs: 120 },
+  samara: { file: 'branch_shake.mp3', rate: 1.12, volume: 0.80, cooldownMs: 140 },
+  acorn: { file: 'dew_pop.mp3', rate: 0.92, volume: 0.88, cooldownMs: 110 },
+  pinecone: { file: 'hold_creak.mp3', rate: 0.96, volume: 0.84, cooldownMs: 160 },
+  frost_pinecone: { file: 'dew_pop.mp3', rate: 1.24, volume: 0.92, cooldownMs: 120 },
+  sakura_twig: { file: 'box_open.mp3', rate: 1.14, volume: 0.86, cooldownMs: 180 },
+};
+
 const VARIATIONS_PER_GROUP = 2;
 
 function clamp(v, lo, hi) {
@@ -525,12 +534,27 @@ export class AudioManager {
       // 高干燥度树种略微清脆，低干燥度保持温润厚实
       rate += Math.min(0.04, (dryness - 1.0) * 0.06);
     }
+    if (opts && opts.isWet) {
+      // 湿叶微降调且略微收轻音量，凸显未抖干前的闷润手感
+      rate -= 0.07;
+      vol *= 0.86;
+    }
+    if (opts && opts.isFrost) {
+      // 霜叶清冷高频微抬调，强化碎冰脆响辨识度
+      rate += 0.075;
+      vol = Math.min(1.0, vol + 0.05);
+    }
+    if (opts && opts.isThick) {
+      // 厚叶略降调且增强实体感
+      rate -= 0.045;
+      vol = Math.min(1.0, vol + 0.06);
+    }
     if (opts && opts.isKing) {
       rate -= 0.08;
       vol = 1.0;
     }
     // 轻微随机抖动防听觉疲劳（合规预烘焙播放，无运行时滤波/合成）
-    rate += randRange(-0.012, 0.012);
+    rate = clamp(rate + randRange(-0.014, 0.014), 0.78, 1.32);
 
     this._playBuffer(fileName, rate, vol, 'leaf_crunch', 22);
   }
@@ -562,7 +586,17 @@ export class AudioManager {
   playBranchShake() {
     this._playBuffer(SPECIAL_SFX_FILES.branch_shake, randRange(0.95, 1.06), 0.82, 'branch_shake', 160);
   }
+
+  playPropTrigger(propType, opts = {}) {
+    const cfg = (propType && Object.prototype.hasOwnProperty.call(PROP_AUDIO_MAP, propType))
+      ? PROP_AUDIO_MAP[propType]
+      : PROP_AUDIO_MAP.pinecone;
+    const rateJitter = randRange(-0.03, 0.03);
+    const rate = clamp(cfg.rate + rateJitter + (opts && opts.isBonus ? 0.05 : 0), 0.78, 1.35);
+    const vol = clamp(cfg.volume * (opts && opts.volumeScale ? opts.volumeScale : 1), 0.4, 1.0);
+    this._playBuffer(cfg.file, rate, vol, `prop_${propType || 'pinecone'}`, cfg.cooldownMs);
+  }
 }
 
 export const audioManager = new AudioManager();
-export { TREE_AUDIO_MAP, CLIMATE_BGM_MAP, SPECIAL_SFX_FILES, MIX_FILES };
+export { TREE_AUDIO_MAP, CLIMATE_BGM_MAP, SPECIAL_SFX_FILES, MIX_FILES, PROP_AUDIO_MAP };

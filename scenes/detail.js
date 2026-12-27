@@ -61,6 +61,7 @@ import {
   drawZenControls,
   hitRect,
 } from '../src/ui-components.js';
+import { ACHIEVEMENTS } from '../src/achievements.js';
 
 const SWIPE_START_PX = 24;
 const SWIPE_RATIO = 1.5;
@@ -248,12 +249,14 @@ export function createScene() {
         return true;
       }
       if (hitRect(p, achievementRects.prevPage)) {
-        setAchievementPage((session.achievementPage - 1 + 2) % 2);
+        const totalPages = Math.max(1, Math.ceil(ACHIEVEMENTS.length / 6));
+        setAchievementPage((session.achievementPage - 1 + totalPages) % totalPages);
         app.invalidate();
         return true;
       }
       if (hitRect(p, achievementRects.nextPage)) {
-        setAchievementPage((session.achievementPage + 1) % 2);
+        const totalPages = Math.max(1, Math.ceil(ACHIEVEMENTS.length / 6));
+        setAchievementPage((session.achievementPage + 1) % totalPages);
         app.invalidate();
         return true;
       }
@@ -272,6 +275,10 @@ export function createScene() {
     if (session.mode === 'settlement') {
       if (settlementRects.nextLevel && hitRect(p, settlementRects.nextLevel)) {
         startLevel(app, session.settlement.nextLevelId);
+        return true;
+      }
+      if (settlementRects.retryLevel && hitRect(p, settlementRects.retryLevel) && session.settlement.levelId) {
+        startLevel(app, session.settlement.levelId);
         return true;
       }
       if (hitRect(p, settlementRects.drawAgain)) {

@@ -5,6 +5,33 @@ const SETTING_KEYS = ['muted', 'mixCampfire', 'mixStream', 'fxStardust'];
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_LEVELS = 6;
 const MAX_HISTORY_ITEMS = 8;
+const MAX_CHECKIN_DAYS = 14;
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidDateKey(val) {
+  return typeof val === 'string' && DATE_KEY_RE.test(val);
+}
+
+export function formatLocalDateKey(input = Date.now()) {
+  if (typeof input === 'string' && DATE_KEY_RE.test(input.trim())) {
+    return input.trim();
+  }
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function diffCalendarDays(prevKey, nextKey) {
+  if (!isValidDateKey(prevKey) || !isValidDateKey(nextKey)) return null;
+  const [y1, m1, d1] = prevKey.split('-').map(Number);
+  const [y2, m2, d2] = nextKey.split('-').map(Number);
+  const utc1 = Date.UTC(y1, m1 - 1, d1);
+  const utc2 = Date.UTC(y2, m2 - 1, d2);
+  return Math.round((utc2 - utc1) / 86400000);
+}
 
 function isSafeRecordKey(key) {
   return typeof key === 'string' && key.trim().length > 0 && !FORBIDDEN_KEYS.has(key.trim());
@@ -41,6 +68,10 @@ function createDefaultState() {
     unlockedBadges: [],
     stats: createDefaultStats(),
     growthHistory: [],
+    listenStreak: 0,
+    longestListenStreak: 0,
+    lastListenDate: '',
+    checkInHistory: [],
   };
 }
 
@@ -69,6 +100,10 @@ function cloneState(state) {
     unlockedBadges: Array.isArray(state.unlockedBadges) ? state.unlockedBadges.slice() : [],
     stats: { ...createDefaultStats(), ...(state.stats || {}) },
     growthHistory: Array.isArray(state.growthHistory) ? state.growthHistory.slice(0, 8) : [],
+    listenStreak: toSafeInt(state.listenStreak, 0),
+    longestListenStreak: toSafeInt(state.longestListenStreak, 0),
+    lastListenDate: isValidDateKey(state.lastListenDate) ? state.lastListenDate : '',
+    checkInHistory: Array.isArray(state.checkInHistory) ? state.checkInHistory.slice(0, MAX_CHECKIN_DAYS) : [],
   };
 }
 
@@ -161,6 +196,22 @@ function normalizeRecord(raw) {
         stars: Math.min(3, toSafeInt(it.stars, 0)),
         leaves: toSafeInt(it.leaves, 0),
       }));
+  }
+
+  base.listenStreak = toSafeInt(raw.listenStreak, 0);
+  base.longestListenStreak = Math.max(base.listenStreak, toSafeInt(raw.longestListenStreak, 0));
+  base.lastListenDate = isValidDateKey(raw.lastListenDate) ? raw.lastListenDate : '';
+  if (Array.isArray(raw.checkInHistory)) {
+    const seenDates = new Set();
+    const cleaned = [];
+    for (let i = 0; i < raw.checkInHistory.length; i += 1) {
+      const k = raw.checkInHistory[i];
+      if (!isValidDateKey(k) || !isSafeRecordKey(k) || seenDates.has(k)) continue;
+      seenDates.add(k);
+      cleaned.push(k);
+    }
+    cleaned.sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+    base.checkInHistory = cleaned.slice(0, MAX_CHECKIN_DAYS);
   }
 
   return base;
@@ -298,6 +349,30 @@ export function createKachaStore(onRestore) {
       }
       merged.sort((a, b) => toSafeInt(b.ts, 0) - toSafeInt(a.ts, 0));
       state.growthHistory = merged.slice(0, MAX_HISTORY_ITEMS);
+    }
+
+    state.longestListenStreak = Math.max(
+      toSafeInt(state.longestListenStreak, 0),
+      toSafeInt(incoming.longestListenStreak, 0)
+    );
+    if (isValidDateKey(incoming.lastListenDate)) {
+      if (!isValidDateKey(state.lastListenDate) || incoming.lastListenDate > state.lastListenDate) {
+        state.lastListenDate = incoming.lastListenDate;
+        state.listenStreak = toSafeInt(incoming.listenStreak, 0);
+      } else if (incoming.lastListenDate === state.lastListenDate) {
+        state.listenStreak = Math.max(toSafeInt(state.listenStreak, 0), toSafeInt(incoming.listenStreak, 0));
+      }
+    }
+    state.longestListenStreak = Math.max(state.longestListenStreak, state.listenStreak);
+    if (Array.isArray(incoming.checkInHistory) && incoming.checkInHistory.length > 0) {
+      const seenDates = new Set(Array.isArray(state.checkInHistory) ? state.checkInHistory : []);
+      for (let i = 0; i < incoming.checkInHistory.length; i += 1) {
+        const dKey = incoming.checkInHistory[i];
+        if (isValidDateKey(dKey)) seenDates.add(dKey);
+      }
+      state.checkInHistory = Array.from(seenDates)
+        .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0))
+        .slice(0, MAX_CHECKIN_DAYS);
     }
   }
 
@@ -505,18 +580,94 @@ export function createKachaStore(onRestore) {
     return cloneState(state);
   }
 
+  /**
+   * 静默记录每日听风/解压打卡：
+   * - 同日幂等不重复累加；
+   * - 跨天连续 +1；
+   * - 断签（>1 天）重置为 1；
+   * - 系统时间回拨（<0 天）保护不倒扣。
+   */
+  function recordListenCheckIn(now = Date.now()) {
+    const todayKey = formatLocalDateKey(now);
+    if (!isValidDateKey(todayKey)) {
+      return {
+        checkedIn: false,
+        listenStreak: toSafeInt(state.listenStreak, 0),
+        longestListenStreak: toSafeInt(state.longestListenStreak, 0),
+        lastListenDate: isValidDateKey(state.lastListenDate) ? state.lastListenDate : '',
+        state: cloneState(state),
+      };
+    }
+
+    const prevKey = isValidDateKey(state.lastListenDate) ? state.lastListenDate : '';
+    if (prevKey) {
+      const diff = diffCalendarDays(prevKey, todayKey);
+      if (diff === 0) {
+        return {
+          checkedIn: false,
+          listenStreak: toSafeInt(state.listenStreak, 0),
+          longestListenStreak: toSafeInt(state.longestListenStreak, 0),
+          lastListenDate: prevKey,
+          state: cloneState(state),
+        };
+      }
+      if (diff !== null && diff < 0) {
+        // 防系统时间回拨倒扣
+        return {
+          checkedIn: false,
+          listenStreak: toSafeInt(state.listenStreak, 0),
+          longestListenStreak: toSafeInt(state.longestListenStreak, 0),
+          lastListenDate: prevKey,
+          state: cloneState(state),
+        };
+      }
+      state.listenStreak = diff === 1 ? toSafeInt(state.listenStreak, 0) + 1 : 1;
+    } else {
+      state.listenStreak = 1;
+    }
+
+    state.lastListenDate = todayKey;
+    state.longestListenStreak = Math.max(toSafeInt(state.longestListenStreak, 0), state.listenStreak);
+    const historySet = new Set(Array.isArray(state.checkInHistory) ? state.checkInHistory : []);
+    historySet.add(todayKey);
+    state.checkInHistory = Array.from(historySet)
+      .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0))
+      .slice(0, MAX_CHECKIN_DAYS);
+
+    changed();
+    return {
+      checkedIn: true,
+      listenStreak: state.listenStreak,
+      longestListenStreak: state.longestListenStreak,
+      lastListenDate: state.lastListenDate,
+      state: cloneState(state),
+    };
+  }
+
   return {
     start,
     getState,
     recordDraw,
     recordRound,
     recordLevelResult,
+    recordListenCheckIn,
     unlockBadges,
     incrementStat,
     ensureStarterTree,
     toggleSetting,
     setPreferredTree,
     changed,
+    flush() {
+      if (canUseCloudArchive() && cloud && typeof cloud.flush === 'function') {
+        cloud.flush();
+      }
+    },
+    dispose() {
+      if (cloud && typeof cloud.dispose === 'function') {
+        cloud.dispose();
+      }
+      listeners.clear();
+    },
   };
 }
 

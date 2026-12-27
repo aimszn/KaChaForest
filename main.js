@@ -19,7 +19,7 @@ import { audioManager } from './src/audio-manager.js';
 import { kachaStore } from './src/storage.js';
 import { createScene as createFeedScene } from './scenes/feed.js';
 
-const ready = dy.deferFeedReady();
+const ready = typeof dy !== 'undefined' && typeof dy.deferFeedReady === 'function' ? dy.deferFeedReady() : () => {};
 
 const TITLE = '咔嚓森林：树叶捏压解压馆';
 const W = 720;
@@ -449,6 +449,7 @@ function pauseForBackground() {
   hiddenByBackground = true;
   active?.cancelPress?.();
   audioManager?.setPaused?.(true);
+  kachaStore?.flush?.();
   if (frameId !== null) cancelAnimationFrame(frameId);
   frameId = null;
 }
@@ -485,6 +486,8 @@ if (typeof dy !== 'undefined' && typeof dy.watchSafeArea === 'function') {
 }
 
 window.addEventListener('pagehide', function (event) {
+  kachaStore?.flush?.();
+  audioManager?.setPaused?.(true);
   if (event && event.persisted) return;
   safeAreaSub?.unsubscribe();
 });

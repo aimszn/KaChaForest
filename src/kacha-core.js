@@ -25,8 +25,10 @@ import {
   evaluateLevelStars,
   getLevelById,
   getNextLevel,
+  getNextStarGapHint,
 } from './levels-data.js';
 import {
+  ACHIEVEMENTS,
   evaluateNewAchievements,
   getGrowthRank,
 } from './achievements.js';
@@ -390,6 +392,7 @@ export const session = {
   particles: createParticlePool(),
   activeParticleCount: 0,
   bubbles: createBubblePool(),
+  shockwaves: [],
 };
 
 // ---------------- 辅助查询与安全区 ----------------
@@ -700,6 +703,59 @@ function spawnPineconeBreakFX(x, y) {
       maxLife: 0.62 + Math.random() * 0.2,
     });
   }
+}
+
+export function triggerSafeHaptic(app, mode = 'short') {
+  if (!app || typeof app.vibrate !== 'function') return false;
+  try {
+    app.vibrate(mode);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function spawnShockwave(x, y, opts = {}) {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  if (!Array.isArray(session.shockwaves)) session.shockwaves = [];
+  if (session.shockwaves.length >= 12) session.shockwaves.shift();
+  const ring = {
+    x,
+    y,
+    startR: Math.max(8, Number(opts.startR) || 18),
+    maxR: Math.max(24, Number(opts.maxR) || 120),
+    color: opts.color || '#FFE88A',
+    lineWidth: Math.max(1.5, Number(opts.lineWidth) || 4),
+    age: 0,
+    duration: Math.max(0.18, Number(opts.duration) || 0.42),
+  };
+  session.shockwaves.push(ring);
+  return ring;
+}
+
+export function applyShockwaveWind(cx, cy, radius = 200, strength = 110, leavesList = session.leaves) {
+  if (!Array.isArray(leavesList) || radius <= 0 || strength <= 0) return 0;
+  let affected = 0;
+  const r2 = radius * radius;
+  for (let i = 0; i < leavesList.length; i += 1) {
+    const lf = leavesList[i];
+    if (!lf || lf.shattered || lf.isKing) continue;
+    const dx = lf.x - cx;
+    const dy = lf.y - cy;
+    const d2 = dx * dx + dy * dy;
+    if (d2 <= 1 || d2 > r2) continue;
+    const d = Math.sqrt(d2);
+    const falloff = 1 - d / radius;
+    const nx = dx / d;
+    const ny = dy / d;
+    const impulse = strength * falloff * falloff;
+    lf.vx = clamp((Number(lf.vx) || 0) + nx * impulse, -320, 320);
+    lf.vy = clamp((Number(lf.vy) || 0) + ny * impulse * 0.65 - 18 * falloff, -220, 340);
+    lf.rot = (Number(lf.rot) || 0) + nx * 0.14 * falloff;
+    lf.popPulse = Math.max(Number(lf.popPulse) || 0, 0.36 * falloff);
+    affected += 1;
+  }
+  return affected;
 }
 
 function triggerMicroShake(mag = 2.4, duration = 0.22) {
@@ -1130,6 +1186,9 @@ function finalizeSettlement(app) {
     }
   }
 
+  if (app && app.store && typeof app.store.recordListenCheckIn === 'function') {
+    app.store.recordListenCheckIn();
+  }
   const newBadges = evaluateAndGrantBadges(app);
   const stateAfter = app && app.store ? app.store.getState() : stateBefore;
   const rankInfo = getGrowthRank(stateAfter);
@@ -1166,6 +1225,8 @@ function finalizeSettlement(app) {
     nextLevelId,
     stars,
     starBreakdown,
+    nextStarHint: lv ? getNextStarGapHint(lv, { score: session.score, leavesCrunched: session.leavesCrunched, roundStats: session.roundStats }) : '',
+    roundStats: { ...session.roundStats },
     rewardDew,
     grantedTreeName,
     newBadges,
@@ -1215,14 +1276,19 @@ function shatterLeaf(leaf, app, mode, opts = {}) {
     if (app && app.audio && typeof app.audio.playKingBurst === 'function') {
       app.audio.playKingBurst();
     }
-    if (app && typeof app.vibrate === 'function') app.vibrate('long');
+    spawnShockwave(leaf.x, leaf.y, { startR: 36, maxR: 260, color: '#FFE57F', lineWidth: 6.5, duration: 0.56 });
+    spawnShockwave(leaf.x, leaf.y, { startR: 20, maxR: 148, color: '#FFF8D8', lineWidth: 3.5, duration: 0.36 });
+    applyShockwaveWind(leaf.x, leaf.y, 340, 210);
+    triggerSafeHaptic(app, 'long');
     maybeEmitOnomatopoeia(app, 'burst', leaf.x, leaf.y - 20, true);
     session.kingDefeated = true;
     session.roundStats.kingDefeated = (session.roundStats.kingDefeated || 0) + 1;
     session.pendingSettlementTimer = 0.72;
   } else {
     pts = computeLeafScore(leaf, tree, mode);
-    if (app && app.audio && typeof app.audio.playLeafCrunch === 'function') {
+    if (leaf.isProp && app && app.audio && typeof app.audio.playPropTrigger === 'function') {
+      app.audio.playPropTrigger(leaf.propType || 'pinecone', { isBonus: Boolean(leaf.isBonus) });
+    } else if (app && app.audio && typeof app.audio.playLeafCrunch === 'function') {
       app.audio.playLeafCrunch(leaf.treeId, {
         isGolden: leaf.isGolden,
         isKing: false,
@@ -1230,9 +1296,19 @@ function shatterLeaf(leaf, app, mode, opts = {}) {
         isFever: session.isFever && mode === 'detail',
         comboCount: mode === 'detail' ? session.comboCount : 0,
         drynessMultiplier: tree.drynessMultiplier || 1.0,
+        isWet: Boolean(leaf.isWet),
+        isFrost: Boolean(leaf.isFrost || leaf.frostState > 0),
+        isThick: Boolean(leaf.isThick || (tree.leafShape && tree.leafShape.defaultTaps >= 2)),
       });
     }
-    if (app && typeof app.vibrate === 'function') app.vibrate();
+    if (leaf.isGolden) {
+      spawnShockwave(leaf.x, leaf.y, { startR: 18, maxR: 124, color: '#FFE072', lineWidth: 4, duration: 0.38 });
+      applyShockwaveWind(leaf.x, leaf.y, 200, 95);
+    } else if (leaf.isFrosted) {
+      spawnShockwave(leaf.x, leaf.y, { startR: 16, maxR: 102, color: '#CFEAFF', lineWidth: 3.2, duration: 0.34 });
+      applyShockwaveWind(leaf.x, leaf.y, 150, 62);
+    }
+    triggerSafeHaptic(app, leaf.isGolden ? 'long' : 'short');
     maybeEmitOnomatopoeia(app, leaf.isGolden ? 'burst' : 'crunch', leaf.x, leaf.y, leaf.isGolden);
   }
 
@@ -1278,7 +1354,10 @@ function burstPile(pile, app) {
     session.score += pileBonus;
     session.roundStats.pilesBurst = (session.roundStats.pilesBurst || 0) + 1;
   }
-  triggerMicroShake(2.6, 0.28);
+  triggerMicroShake(2.8, 0.30);
+  spawnShockwave(pile.cx, pile.cy, { startR: 28, maxR: 196, color: '#FFE478', lineWidth: 5.5, duration: 0.48 });
+  spawnShockwave(pile.cx, pile.cy, { startR: 16, maxR: 112, color: '#FFF6CE', lineWidth: 3, duration: 0.32 });
+  applyShockwaveWind(pile.cx, pile.cy, 280, 155);
   if (app && app.audio && typeof app.audio.playKingBurst === 'function') {
     app.audio.playKingBurst();
   }
@@ -1442,7 +1521,8 @@ export function enterAchievementsMode(app) {
 }
 
 export function setAchievementPage(page) {
-  session.achievementPage = clamp(Math.floor(Number(page) || 0), 0, 1);
+  const maxPage = Math.max(0, Math.ceil(ACHIEVEMENTS.length / 6) - 1);
+  session.achievementPage = clamp(Math.floor(Number(page) || 0), 0, maxPage);
 }
 
 export function openSharePreview(app, cardType = 'settlement') {
@@ -1487,6 +1567,8 @@ export function buildSharePayload(app) {
     stars: s.stars || 0,
     metaphor: s.metaphor || formatHealingMetaphor(st.totalLeavesCrunched || 0, tree.name, st.bestScore || 0),
     healingQuote: s.healingQuote || tree.copy.healingQuote,
+    roundStats: s.roundStats || {},
+    nextStarHint: s.nextStarHint || '',
     rankInfo,
     storeState: st,
     font: app ? app.font : 'sans-serif',
@@ -1519,6 +1601,15 @@ export function enterZenMode(app, treeId) {
 
   if (app && app.store && typeof app.store.setPreferredTree === 'function') {
     app.store.setPreferredTree(chosenId);
+  }
+  if (app && app.store && typeof app.store.recordListenCheckIn === 'function') {
+    const checkRes = app.store.recordListenCheckIn();
+    if (checkRes && checkRes.checkedIn) {
+      const evalCheck = evaluateNewAchievements(checkRes.state || app.store.getState());
+      if (evalCheck.newlyUnlocked.length > 0 && typeof app.store.unlockBadges === 'function') {
+        app.store.unlockBadges(evalCheck.newlyUnlocked.map((b) => b.id), evalCheck.bonusDew);
+      }
+    }
   }
   const climate = getActiveClimate();
   if (app && app.audio && typeof app.audio.startAmbient === 'function') {
@@ -1620,6 +1711,14 @@ export function tapSpecimenLeaf(app, treeId, x, y) {
     isGolden: tree.rarity === 'SSR',
   });
   maybeEmitOnomatopoeia(app, tree.rarity === 'SSR' ? 'burst' : 'crunch', x, y - 16, true);
+  if (tree.discoveryTip) {
+    spawnBubble(tree.discoveryTip, x, Math.max(120, y - 52), {
+      color: '#FFF8E2',
+      fontSize: 22,
+      maxLife: 1.85,
+      vy: -20,
+    });
+  }
   if (app && typeof app.invalidate === 'function') app.invalidate();
   return true;
 }
@@ -1652,6 +1751,15 @@ export function updateSession(dt, app, box, mode = 'feed') {
   if (session.shakeTimer > 0) {
     session.shakeTimer = Math.max(0, session.shakeTimer - safeDt);
     if (session.shakeTimer <= 0) session.shakeMag = 0;
+  }
+  if (Array.isArray(session.shockwaves) && session.shockwaves.length > 0) {
+    for (let i = session.shockwaves.length - 1; i >= 0; i -= 1) {
+      const sw = session.shockwaves[i];
+      sw.age += safeDt;
+      if (sw.age >= sw.duration) {
+        session.shockwaves.splice(i, 1);
+      }
+    }
   }
 
   // 标本点击回弹动画
@@ -2140,6 +2248,57 @@ export function endHold(app) {
 
 // ---------------- 世界层渲染 ----------------
 
+export function computePileHintPosition(pile, app, leaves = [], pillW = 148, pillH = 38) {
+  const safeW = app && Number.isFinite(app.W) ? app.W : 720;
+  const safeTop = app && app.safe && Number.isFinite(app.safe.top) ? app.safe.top : 88;
+  const safeBottom = app && app.safe && Number.isFinite(app.safe.bottom) ? app.safe.bottom : 1460;
+  const minX = 24;
+  const maxX = Math.max(minX, safeW - pillW - 24);
+  const candidates = [
+    { x: pile.cx - pillW / 2, y: pile.cy - pile.radius - pillH - 18 },
+    { x: pile.cx - pillW / 2, y: pile.cy + pile.radius + 22 },
+    { x: pile.cx + pile.radius + 14, y: pile.cy - pillH / 2 },
+    { x: pile.cx - pile.radius - pillW - 14, y: pile.cy - pillH / 2 },
+  ];
+
+  const overlapScore = (cx, cy) => {
+    let score = 0;
+    if (Array.isArray(leaves)) {
+      for (let i = 0; i < leaves.length; i += 1) {
+        const lf = leaves[i];
+        if (!lf || lf.shattered) continue;
+        const r = (lf.hitRadius || 48) * 0.85;
+        const nx = Math.max(cx, Math.min(lf.x, cx + pillW));
+        const ny = Math.max(cy, Math.min(lf.y, cy + pillH));
+        const dx = lf.x - nx;
+        const dy = lf.y - ny;
+        if (dx * dx + dy * dy < r * r) score += 1;
+      }
+    }
+    return score;
+  };
+
+  let best = null;
+  let bestScore = Infinity;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const cx = clamp(candidates[i].x, minX, maxX);
+    const cy = clamp(candidates[i].y, safeTop + 12, safeBottom - pillH - 12);
+    const s = overlapScore(cx, cy) + i * 0.01;
+    if (s < bestScore) {
+      bestScore = s;
+      best = { x: cx, y: cy };
+    }
+  }
+  return best || { x: clamp(pile.cx - pillW / 2, minX, maxX), y: clamp(pile.cy - pile.radius - pillH - 18, safeTop + 12, safeBottom - pillH - 12) };
+}
+
+export function computeLeafTumbleScale(leaf, time = 0) {
+  if (!leaf || leaf.isKing || leaf.isPile) return 1;
+  const phase = (leaf.swayPhase || 0) + time * (1.35 + (leaf.swayFreq || 1.2) * 0.45);
+  // 轻度 3D 翻滚 foreshortening：保持 [0.68, 1.0]，不缩小命中判定半径
+  return clamp(0.68 + 0.32 * Math.abs(Math.cos(phase)), 0.68, 1.0);
+}
+
 function drawPileRing(ctx, app, pile, charge) {
   const pulse = 0.5 + 0.5 * Math.sin(session.time * 4.2);
   ctx.save();
@@ -2162,13 +2321,14 @@ function drawPileRing(ctx, app, pile, charge) {
     ctx.stroke();
   }
 
-  // 柔和标签
+  // 柔和标签（智能避让：置于聚堆外缘上方，避开重叠叶片与屏幕边界）
   const font = app ? app.font : 'sans-serif';
-  ctx.fillStyle = 'rgba(72, 48, 24, 0.72)';
   const pillW = 148;
   const pillH = 38;
-  const px = pile.cx - pillW / 2;
-  const py = pile.cy + pile.radius - 16;
+  const hintPos = computePileHintPosition(pile, app, session.leaves, pillW, pillH);
+  const px = hintPos.x;
+  const py = hintPos.y;
+  ctx.fillStyle = 'rgba(56, 38, 20, 0.80)';
   ctx.beginPath();
   ctx.moveTo(px + 19, py);
   ctx.lineTo(px + pillW - 19, py);
@@ -2184,7 +2344,7 @@ function drawPileRing(ctx, app, pile, charge) {
   ctx.font = `bold 24px ${font}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('长按捏爆', pile.cx, py + pillH / 2 + 1);
+  ctx.fillText('长按捏爆', px + pillW / 2, py + pillH / 2 + 1);
   ctx.restore();
 }
 
@@ -2258,6 +2418,7 @@ export function renderSessionWorld(ctx, app) {
 
       if (l.isPinecone) {
         leafRenderer.drawProp(ctx, l.propType || 'pinecone', l.x, l.y, drawScale, l.rot, {
+          frosted: l.propType === 'frost_pinecone',
           holdCharge: charge,
           pulseTime: session.time,
         });
@@ -2279,6 +2440,7 @@ export function renderSessionWorld(ctx, app) {
             isKing: l.isKing,
             holdCharge: charge,
             pulseTime: session.time,
+            tiltY: computeLeafTumbleScale(l, session.time),
           }
         );
       }
@@ -2306,6 +2468,26 @@ export function renderSessionWorld(ctx, app) {
         ctx.fillText(hint, l.x, l.y + l.hitRadius + 38);
         ctx.restore();
       }
+    }
+  }
+
+  // 3.5. 高光冲击波涟漪环（金叶/霜叶/聚堆/树王专属，零 shadowBlur）
+  if (Array.isArray(session.shockwaves) && session.shockwaves.length > 0) {
+    for (let i = 0; i < session.shockwaves.length; i += 1) {
+      const sw = session.shockwaves[i];
+      const u = clamp(sw.age / sw.duration, 0, 1);
+      const easeOut = 1 - Math.pow(1 - u, 3);
+      const r = sw.startR + (sw.maxR - sw.startR) * easeOut;
+      const alpha = (1 - u) * 0.72;
+      if (alpha <= 0.01) continue;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = sw.color;
+      ctx.lineWidth = Math.max(1, sw.lineWidth * (1 - u * 0.65));
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
     }
   }
 

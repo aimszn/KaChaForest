@@ -195,14 +195,18 @@ export const LEAF_PATHS = {
   ginkgo: {
     id: 'ginkgo',
     outline:
-      'M 0 54 C -36 32 -78 -2 -76 -42 C -74 -72 -38 -82 -6 -68 L 0 -50 L 6 -68 C 38 -82 74 -72 76 -42 C 78 -2 36 32 0 54 Z',
-    petiole: 'M 0 54 Q -3 76 0 96',
+      'M 0 56 C -32 34 -74 6 -78 -36 C -74 -58 -60 -70 -44 -68 C -32 -78 -18 -72 -8 -62 L -1 -46 L 8 -66 C 22 -78 40 -76 52 -66 C 68 -70 80 -54 78 -34 C 74 4 36 32 0 56 Z',
+    petiole: 'M 0 56 Q -7 76 -2 98',
     veins: [
-      'M 0 54 L 0 -50',
-      'M 0 54 L -38 -70',
-      'M 0 54 L 38 -70',
-      'M 0 54 L -66 -38',
-      'M 0 54 L 66 -38',
+      'M 0 56 Q -2 10 -1 -46',
+      'M 0 56 Q -18 8 -34 -34',
+      'M -34 -34 L -48 -64',
+      'M -34 -34 L -20 -66',
+      'M 0 56 Q 18 6 36 -34',
+      'M 36 -34 L 50 -64',
+      'M 36 -34 L 22 -68',
+      'M 0 56 Q -34 18 -64 -26',
+      'M 0 56 Q 36 16 66 -24',
     ],
     shards: [
       {
@@ -458,14 +462,18 @@ export const LEAF_PATHS = {
   ancient_ginkgo: {
     id: 'ancient_ginkgo',
     outline:
-      'M 0 58 C -42 36 -86 -4 -84 -46 C -82 -78 -48 -90 -24 -78 C -14 -86 -8 -78 -4 -64 L 0 -36 L 4 -64 C 8 -78 14 -86 24 -78 C 48 -90 82 -78 84 -46 C 86 -4 42 36 0 58 Z',
-    petiole: 'M 0 58 Q -4 80 0 98',
+      'M 0 58 C -38 38 -84 2 -86 -42 C -82 -70 -62 -86 -40 -76 C -26 -86 -14 -76 -5 -60 L 1 -36 L 7 -64 C 18 -80 34 -88 48 -76 C 68 -84 86 -66 84 -40 C 80 0 42 36 0 58 Z',
+    petiole: 'M 0 58 Q -8 80 -2 100',
     veins: [
-      'M 0 58 L 0 -36',
-      'M 0 58 L -42 -78',
-      'M 0 58 L 42 -78',
-      'M 0 58 L -72 -42',
-      'M 0 58 L 72 -42',
+      'M 0 58 Q -2 12 1 -36',
+      'M 0 58 Q -20 6 -38 -38',
+      'M -38 -38 L -54 -72',
+      'M -38 -38 L -24 -74',
+      'M 0 58 Q 20 8 40 -36',
+      'M 40 -36 L 56 -70',
+      'M 40 -36 L 26 -72',
+      'M 0 58 Q -38 14 -72 -38',
+      'M 0 58 Q 38 12 72 -34',
     ],
     shards: [
       {
@@ -912,7 +920,8 @@ export class LeafRenderer {
     ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
     ctx.translate(x, y);
     ctx.rotate(rotation);
-    ctx.scale(scale, scale);
+    const tiltY = opts && opts.tiltY ? Math.max(0.55, Math.min(1.0, Number(opts.tiltY))) : 1;
+    ctx.scale(scale, scale * tiltY);
 
     ctx.fillStyle = isGolden ? '#FFE066' : color || '#D4A54C';
     ctx.fill(p2d);
@@ -935,6 +944,7 @@ export class LeafRenderer {
     const holdCharge = Math.max(0, Math.min(1, Number(opts.holdCharge) || 0));
     const pulseTime = Number(opts.pulseTime) || 0;
     const alpha = opts.alpha !== undefined ? opts.alpha : 1;
+    const frosted = Boolean(opts.frosted);
 
     const tx = holdCharge > 0 ? Math.sin(pulseTime * 50) * 3.5 * holdCharge : 0;
     const ty = holdCharge > 0 ? Math.cos(pulseTime * 56) * 3.0 * holdCharge : 0;
@@ -962,9 +972,15 @@ export class LeafRenderer {
 
     // 底层卵形松果轮廓
     const bodyGrad = ctx.createLinearGradient(-34, -46, 36, 48);
-    bodyGrad.addColorStop(0, '#9B6B40');
-    bodyGrad.addColorStop(0.55, '#6F4626');
-    bodyGrad.addColorStop(1, '#4A2B15');
+    if (frosted) {
+      bodyGrad.addColorStop(0, '#6F8B9C');
+      bodyGrad.addColorStop(0.55, '#4A6475');
+      bodyGrad.addColorStop(1, '#2D3F4D');
+    } else {
+      bodyGrad.addColorStop(0, '#9B6B40');
+      bodyGrad.addColorStop(0.55, '#6F4626');
+      bodyGrad.addColorStop(1, '#4A2B15');
+    }
     ctx.fillStyle = bodyGrad;
     ctx.beginPath();
     ctx.moveTo(0, -52);
@@ -987,7 +1003,9 @@ export class LeafRenderer {
         const t = row.count === 1 ? 0 : (c / (row.count - 1)) * 2 - 1;
         const sx = t * row.spread;
         const sy = row.y + (1 - Math.abs(t)) * 4;
-        ctx.fillStyle = r % 2 === 0 ? '#875730' : '#7A4D29';
+        ctx.fillStyle = frosted
+          ? (r % 2 === 0 ? '#5E7A8C' : '#4C6678')
+          : (r % 2 === 0 ? '#875730' : '#7A4D29');
         ctx.beginPath();
         ctx.moveTo(sx - row.w * 0.72, sy - row.h * 0.45);
         ctx.quadraticCurveTo(sx, sy - row.h * 0.95, sx + row.w * 0.72, sy - row.h * 0.45);
@@ -996,8 +1014,8 @@ export class LeafRenderer {
         ctx.closePath();
         ctx.fill();
 
-        // 暖色鳞片边缘高光
-        ctx.strokeStyle = 'rgba(226, 186, 132, 0.55)';
+        // 鳞片边缘高光（黑森林霜裹冷杉果使用清冷冰霜高光）
+        ctx.strokeStyle = frosted ? 'rgba(228, 244, 255, 0.78)' : 'rgba(226, 186, 132, 0.55)';
         ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.moveTo(sx - row.w * 0.55, sy + row.h * 0.3);
@@ -1006,8 +1024,18 @@ export class LeafRenderer {
       }
     }
 
+    // 霜冻微粒点缀（无 shadowBlur，保持小站帧率友好）
+    if (frosted) {
+      ctx.fillStyle = 'rgba(244, 250, 255, 0.85)';
+      ctx.beginPath();
+      ctx.arc(-10, -28, 3.2, 0, Math.PI * 2);
+      ctx.arc(14, -8, 2.8, 0, Math.PI * 2);
+      ctx.arc(-8, 12, 3.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // 外缘细描边
-    ctx.strokeStyle = 'rgba(56, 32, 16, 0.45)';
+    ctx.strokeStyle = frosted ? 'rgba(206, 232, 248, 0.65)' : 'rgba(56, 32, 16, 0.45)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(0, -52);
@@ -1237,6 +1265,7 @@ export class LeafRenderer {
     if (propType === 'samara') return this.drawSamara(ctx, x, y, scale, rotation, opts);
     if (propType === 'seedball') return this.drawSeedBall(ctx, x, y, scale, rotation, opts);
     if (propType === 'sakura_twig') return this.drawSakuraTwig(ctx, x, y, scale, rotation, opts);
+    if (propType === 'frost_pinecone') return this.drawPinecone(ctx, x, y, scale, rotation, { ...opts, frosted: true });
     return this.drawPinecone(ctx, x, y, scale, rotation, opts);
   }
 

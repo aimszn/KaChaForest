@@ -10,9 +10,10 @@ export function createCloudProgress(snapshot, restore) {
   let timer = null;
   let retryDelay = interval;
   let savedText = null;
+  let disposed = false;
 
   function schedule() {
-    if (!loaded || !dirty || saving || timer !== null) return;
+    if (disposed || !loaded || !dirty || saving || timer !== null) return;
     timer = setTimeout(save, Math.max(0, nextWrite - performance.now()));
   }
 
@@ -44,7 +45,7 @@ export function createCloudProgress(snapshot, restore) {
   }
 
   async function start() {
-    if (loaded || loading || performance.now() < nextRead) return;
+    if (disposed || loaded || loading || performance.now() < nextRead) return;
     loading = true;
     try {
       if (typeof dy === 'undefined' || typeof dy?.loadArchive !== 'function') {
@@ -78,7 +79,7 @@ export function createCloudProgress(snapshot, restore) {
   }
 
   function flush() {
-    if (!loaded || !dirty || saving) return;
+    if (disposed || !loaded || !dirty || saving) return;
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
@@ -87,6 +88,7 @@ export function createCloudProgress(snapshot, restore) {
   }
 
   function dispose() {
+    disposed = true;
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;

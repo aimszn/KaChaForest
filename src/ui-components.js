@@ -12,8 +12,8 @@
 import { RARITY_CONFIG, TREES, TREES_BY_ID } from './trees-data.js';
 import { leafRenderer } from './leaf-renderer.js';
 import { getBiomeById } from './biomes-data.js';
-import { LEVELS } from './levels-data.js';
-import { ACHIEVEMENTS, drawAchievementBadge, getGrowthRank } from './achievements.js';
+import { LEVELS, getLevelById, getLevelSkillProgress, getNextStarGapHint } from './levels-data.js';
+import { ACHIEVEMENTS, drawAchievementBadge, getAchievementProgress, getGrowthRank } from './achievements.js';
 import { renderSharePoster } from './share-card.js';
 import { DEW_GUARANTEE_COST, WAVE_SPECS, getActiveBiome, getActiveClimate, getActiveLevel, getActiveTree } from './kacha-core.js';
 
@@ -311,6 +311,29 @@ export function drawTopHud(ctx, app, session, mode = 'feed', actionsLayout = nul
         maxLines: 1,
       });
       ctx.restore();
+    } else if (isDetail && lv) {
+      const skillProg = getLevelSkillProgress(lv, session.roundStats);
+      if (skillProg) {
+        const sw = Math.min(band.width, 248);
+        const sx = app.W / 2 - sw / 2;
+        const sy = panelY + panelH + 10;
+        ctx.save();
+        ctx.fillStyle = skillProg.met ? 'rgba(94, 134, 62, 0.86)' : 'rgba(66, 46, 26, 0.62)';
+        roundRectPath(ctx, sx, sy, sw, 36, 18);
+        ctx.fill();
+        ctx.fillStyle = skillProg.met ? '#FFF8DC' : '#F4E8CA';
+        const sLabel = skillProg.met
+          ? `3星目标 ${skillProg.label} 已达成 ✓`
+          : `3星 ${skillProg.label} ${skillProg.current}/${skillProg.target}`;
+        app.drawFittedText(ctx, sLabel, app.W / 2, sy + 19, sw - 22, 28, {
+          fontSize: 20,
+          minFontSize: 15,
+          fontWeight: 'bold',
+          fontFamily: app.font,
+          maxLines: 1,
+        });
+        ctx.restore();
+      }
     }
   } else if (session.mode === 'stump') {
     // 树桩首屏：温暖标题 + 气候胶囊
@@ -563,15 +586,29 @@ export function drawSettlementPrescription(ctx, app, session, mode = 'feed') {
   );
 
   // 治愈隐喻文案
+  const settlementLv = s.levelId ? getLevelById(s.levelId) : null;
+  const starGapHint = (s.stars > 0 && s.stars < 3)
+    ? (s.nextStarHint || (settlementLv ? getNextStarGapHint(settlementLv, { score: s.score, leavesCrunched: s.leavesCrunched, roundStats: s.roundStats }) : ''))
+    : '';
   ctx.fillStyle = '#4B3118';
-  app.drawFittedText(ctx, s.metaphor || '已完成今日林间深呼吸', app.W / 2, cardY + 272, cardW - 56, 74, {
-    fontSize: 28,
-    minFontSize: 21,
+  app.drawFittedText(ctx, s.metaphor || '已完成今日林间深呼吸', app.W / 2, cardY + (starGapHint ? 256 : 272), cardW - 56, starGapHint ? 54 : 74, {
+    fontSize: starGapHint ? 25 : 28,
+    minFontSize: 19,
     fontWeight: 'bold',
     fontFamily: app.font,
-    lineHeight: 1.24,
+    lineHeight: 1.22,
     maxLines: 2,
   });
+  if (starGapHint) {
+    ctx.fillStyle = '#5B7C3B';
+    app.drawFittedText(ctx, starGapHint, app.W / 2, cardY + 298, cardW - 52, 32, {
+      fontSize: 21,
+      minFontSize: 15,
+      fontWeight: 'bold',
+      fontFamily: app.font,
+      maxLines: 1,
+    });
+  }
 
   // 植物冷知识卡片条
   const noteX = cardX + 26;
@@ -613,7 +650,11 @@ export function drawSettlementPrescription(ctx, app, session, mode = 'feed') {
       ? `新徽章：${s.newBadges[0].title}!`
       : s.grantedTreeName
         ? `解锁树种：${s.grantedTreeName}!`
-        : `成长经验 ${rank.xp} · 总星 ${rank.totalStars}/18`;
+        : (unlockedCount < TREES.length && !canRedeem)
+          ? `露珠保底 ${dewDrops}/${DEW_GUARANTEE_COST} · 总星 ${rank.totalStars}/18`
+          : (rank.totalStars >= 18 && unlockedCount >= TREES.length)
+            ? `满星全图鉴 · 成长经验 ${rank.xp}`
+            : `成长经验 ${rank.xp} · 总星 ${rank.totalStars}/18`;
     ctx.fillStyle = '#6B4820';
     app.drawFittedText(ctx, bonusLine, rx + rw * 0.68, ry + 28, rw * 0.56, 34, {
       fontSize: 22,
@@ -671,6 +712,11 @@ export function drawSettlementPrescription(ctx, app, session, mode = 'feed') {
     if (canRedeem) {
       rects.redeemNew = drawWoodButton(ctx, app, { x: cardX + (thirdW + btnGap) * 2, y: row2Y, w: thirdW, h: 88 }, '兑新树', {
         variant: 'gold',
+        fontSize: 26,
+      });
+    } else if (s.levelId && s.stars < 3) {
+      rects.retryLevel = drawWoodButton(ctx, app, { x: cardX + (thirdW + btnGap) * 2, y: row2Y, w: thirdW, h: 88 }, '再试冲星', {
+        variant: 'secondary',
         fontSize: 26,
       });
     } else {
@@ -818,15 +864,29 @@ export function drawSpecimenSoundboard(ctx, app, session, scrollPage = 0) {
       maxLines: 1,
     });
     ctx.fillStyle = unlocked ? '#7A5D3B' : '#9E9282';
+    const cardMetaText = unlocked
+      ? (isLegendPage
+        ? `${tree.regionLabel || ''} · ${tree.acousticTrait || tree.copy.tag}`
+        : `${tree.regionLabel || ''} · ${tree.leafShapeTag || tree.copy.tag}`)
+      : `${rarity.label}${tree.regionLabel ? ` · ${tree.regionLabel}` : ''}`;
     app.drawFittedText(
       ctx,
-      unlocked ? tree.copy.tag : `${rarity.label}`,
+      cardMetaText,
       leafCenterX,
       cy + cardH - (isLegendPage ? 42 : 22),
       cardW - 24,
       28,
-      { fontSize: 22, minFontSize: 18, fontFamily: app.font, maxLines: 1 }
+      { fontSize: 20, minFontSize: 18, fontFamily: app.font, maxLines: 1 }
     );
+    if (isLegendPage && unlocked && tree.latinName) {
+      ctx.fillStyle = '#8A7050';
+      app.drawFittedText(ctx, tree.latinName, leafCenterX, cy + cardH - 18, cardW - 24, 22, {
+        fontSize: 18,
+        minFontSize: 16,
+        fontFamily: app.font,
+        maxLines: 1,
+      });
+    }
 
     rects.cards.push({
       treeId: tree.id,
@@ -924,6 +984,23 @@ export function drawZenControls(ctx, app, session) {
     fontFamily: app.font,
     maxLines: 1,
   });
+  const streakDays = Math.max(0, Math.floor(Number(st.listenStreak) || 0));
+  if (streakDays > 0) {
+    const spW = Math.min(areaW, 224);
+    const spX = app.W / 2 - spW / 2;
+    const spY = by + 64;
+    ctx.fillStyle = 'rgba(72, 108, 66, 0.80)';
+    roundRectPath(ctx, spX, spY, spW, 30, 15);
+    ctx.fill();
+    ctx.fillStyle = '#FFF8E0';
+    app.drawFittedText(ctx, `连续听风 ${streakDays} 天 · 今日已签`, app.W / 2, spY + 15, spW - 18, 22, {
+      fontSize: 15,
+      minFontSize: 12,
+      fontWeight: 'bold',
+      fontFamily: app.font,
+      maxLines: 1,
+    });
+  }
 
   // 底部树种切换行 (>= 88x88)
   const row1Y = safe.bottom - 210;
@@ -1071,6 +1148,27 @@ export function drawLevelMap(ctx, app, session) {
     variant: 'secondary',
     fontSize: 32,
   });
+  const mapDew = Math.max(0, Math.floor(Number(st.dewDrops) || 0));
+  const mapUnlockedTrees = Array.isArray(st.unlockedTrees) ? st.unlockedTrees.length : 1;
+  if (mapUnlockedTrees < TREES.length) {
+    const pityPillW = Math.min(footW - 12, 224);
+    const pityX = startX + (footW - pityPillW) / 2;
+    const pityY = footY + 100;
+    ctx.fillStyle = mapDew >= DEW_GUARANTEE_COST ? 'rgba(218, 162, 52, 0.90)' : 'rgba(62, 42, 22, 0.68)';
+    roundRectPath(ctx, pityX, pityY, pityPillW, 30, 15);
+    ctx.fill();
+    ctx.fillStyle = '#FFF7DE';
+    const pityText = mapDew >= DEW_GUARANTEE_COST
+      ? `可保底兑新树 (${mapDew}/${DEW_GUARANTEE_COST})`
+      : `露珠保底 ${mapDew}/${DEW_GUARANTEE_COST}`;
+    app.drawFittedText(ctx, pityText, pityX + pityPillW / 2, pityY + 16, pityPillW - 18, 22, {
+      fontSize: 16,
+      minFontSize: 13,
+      fontWeight: 'bold',
+      fontFamily: app.font,
+      maxLines: 1,
+    });
+  }
 
   ctx.restore();
   return rects;
@@ -1123,7 +1221,7 @@ export function drawAchievementsGallery(ctx, app, session) {
   ctx.fillStyle = '#5B3D1F';
   app.drawFittedText(
     ctx,
-    `总星 ${rank.totalStars}/18 · 徽章 ${ownedSet.size}/12 · 碎叶 ${st.totalLeavesCrunched || 0}`,
+    `总星 ${rank.totalStars}/18 · 徽章 ${ownedSet.size}/${ACHIEVEMENTS.length} · 碎叶 ${st.totalLeavesCrunched || 0}`,
     startX + areaW * 0.68,
     rankY + 40,
     areaW * 0.56,
@@ -1141,7 +1239,11 @@ export function drawAchievementsGallery(ctx, app, session) {
   roundRectPath(ctx, barX, barY, Math.max(18, barW * rank.progress), 18, 9);
   ctx.fill();
   ctx.fillStyle = '#7A5D3B';
-  const xpNote = rank.nextTitle ? `XP ${rank.xp}/${rank.nextMinXp} · 下一阶「${rank.nextTitle}」` : `已达最高阶 · XP ${rank.xp}`;
+  const achStreak = Math.max(0, Math.floor(Number(st.listenStreak) || 0));
+  const streakSuffix = achStreak > 0 ? ` · 听风 ${achStreak} 天` : '';
+  const xpNote = rank.nextTitle
+    ? `XP ${rank.xp}/${rank.nextMinXp} · 下一阶「${rank.nextTitle}」${streakSuffix}`
+    : `已达最高阶 · XP ${rank.xp}${streakSuffix}`;
   app.drawFittedText(ctx, xpNote, app.W / 2, barY + 34, barW, 26, {
     fontSize: 20,
     minFontSize: 16,
@@ -1149,7 +1251,8 @@ export function drawAchievementsGallery(ctx, app, session) {
     maxLines: 1,
   });
 
-  const page = clampVal(Math.floor(Number(session.achievementPage) || 0), 0, 1);
+  const maxPage = Math.max(0, Math.ceil(ACHIEVEMENTS.length / 6) - 1);
+  const page = clampVal(Math.floor(Number(session.achievementPage) || 0), 0, maxPage);
   const slice = ACHIEVEMENTS.slice(page * 6, page * 6 + 6);
   const cols = 3;
   const gapX = 12;
@@ -1167,22 +1270,47 @@ export function drawAchievementsGallery(ctx, app, session) {
     const cy = gridTop + row * (cardH + gapY);
 
     drawCreamPanel(ctx, cx, cy, cardW, cardH, 22, unlocked ? b.color : 'rgba(130, 118, 102, 0.25)');
-    drawAchievementBadge(ctx, b, cx + cardW / 2, cy + 56, 36, unlocked, session.time);
+    drawAchievementBadge(ctx, b, cx + cardW / 2, cy + 50, 34, unlocked, session.time);
     ctx.fillStyle = unlocked ? '#4B3118' : '#8C8070';
-    app.drawFittedText(ctx, b.title, cx + cardW / 2, cy + 112, cardW - 14, 30, {
-      fontSize: 24,
-      minFontSize: 18,
+    app.drawFittedText(ctx, b.title, cx + cardW / 2, cy + 102, cardW - 14, 28, {
+      fontSize: 22,
+      minFontSize: 17,
       fontWeight: 'bold',
       fontFamily: app.font,
       maxLines: 1,
     });
     ctx.fillStyle = unlocked ? '#7A5D3B' : '#9E9282';
-    app.drawFittedText(ctx, b.desc, cx + cardW / 2, cy + 144, cardW - 20, 28, {
-      fontSize: 18,
-      minFontSize: 13,
+    app.drawFittedText(ctx, b.desc, cx + cardW / 2, cy + (unlocked ? 136 : 129), cardW - 18, 24, {
+      fontSize: 16,
+      minFontSize: 12,
       fontFamily: app.font,
       maxLines: 1,
     });
+    if (!unlocked) {
+      const prog = getAchievementProgress(b.id, st);
+      if (prog.target > 1) {
+        const pbW = cardW - 36;
+        const pbH = 8;
+        const pbX = cx + 18;
+        const pbY = cy + 148;
+        ctx.fillStyle = 'rgba(130, 118, 102, 0.24)';
+        roundRectPath(ctx, pbX, pbY, pbW, pbH, 4);
+        ctx.fill();
+        if (prog.ratio > 0) {
+          ctx.fillStyle = b.color || '#8BA888';
+          roundRectPath(ctx, pbX, pbY, Math.max(8, pbW * prog.ratio), pbH, 4);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#7A6854';
+        app.drawFittedText(ctx, `${prog.current}/${prog.target}`, cx + cardW / 2, pbY + 4, pbW, 16, {
+          fontSize: 11,
+          minFontSize: 10,
+          fontWeight: 'bold',
+          fontFamily: app.font,
+          maxLines: 1,
+        });
+      }
+    }
   }
 
   const navY = gridTop + cardH * 2 + gapY + 18;

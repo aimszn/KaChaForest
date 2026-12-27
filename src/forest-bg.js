@@ -408,7 +408,7 @@ export class ForestBackdrop {
     }
 
     // 7.5 斑驳林间光柱与贴地雾气纵深层（零 shadowBlur，轻量呼吸）
-    this._drawSunbeamsAndGroundMist(ctx, cw, ch, groundY, unit, t, pal, isNight, biomeId);
+    this._drawSunbeamsAndGroundMist(ctx, cw, ch, groundY, unit, t, pal, isNight, biomeId, climate ? climate.id : 'autumn_clear', Boolean(state && state.isFever));
 
     // 8. 前景苔藓老树桩（承载盲盒，依生态区自适应青苔/积雪/樱瓣）
     if (showStump) {
@@ -499,7 +499,7 @@ export class ForestBackdrop {
     // 中景古树
     for (let i = 0; i < MID_TREES.length; i++) {
       const tr = MID_TREES[i];
-      this._drawMidTree(ctx, tr.x * cw, groundY + 12 * unit, tr.w * cw, tr.h * ch, tr.tilt, '#4D473C', '#7A6E5B', canopyMid, canopyLight, unit, t + i * 1.1);
+      this._drawMidTree(ctx, tr.x * cw, groundY + 12 * unit, tr.w * cw, tr.h * ch, tr.tilt, '#4D473C', '#7A6E5B', canopyMid, canopyLight, unit, t + i * 1.1, 'ginkgo');
     }
 
     // 地面青石板古道与碧绿岸草
@@ -516,15 +516,8 @@ export class ForestBackdrop {
     ctx.closePath();
     ctx.fill();
 
-    // 青石板路
-    ctx.fillStyle = 'rgba(182, 188, 176, 0.55)';
-    for (let i = 0; i < 6; i++) {
-      const sy = groundY + (22 + i * 42) * unit;
-      const sw = (130 + i * 38) * unit;
-      const sh = (18 + i * 4) * unit;
-      this._roundRect(ctx, cw * 0.48 - sw * 0.5 + Math.sin(i * 0.9) * 14 * unit, sy, sw, sh, 8 * unit);
-      ctx.fill();
-    }
+    // 青石板古道（一点透视收敛、错缝、石纹与边缘青苔，零 shadowBlur）
+    this._drawJiangnanStoneSteps(ctx, cw, ch, groundY, unit, pal);
 
     // 垂柳丝绦（江南最具辨识度植被）
     ctx.save();
@@ -605,7 +598,7 @@ export class ForestBackdrop {
     // 蜿蜒枫树枝干
     for (let i = 0; i < MID_TREES.length; i++) {
       const tr = MID_TREES[i];
-      this._drawMidTree(ctx, tr.x * cw, groundY + 14 * unit, tr.w * cw * 0.9, tr.h * ch, tr.tilt * 1.45, '#4A2B24', '#8A5240', '#A83828', '#E06844', unit, t + i * 1.3);
+      this._drawMidTree(ctx, tr.x * cw, groundY + 14 * unit, tr.w * cw * 0.9, tr.h * ch, tr.tilt * 1.45, '#4A2B24', '#8A5240', '#A83828', '#E06844', unit, t + i * 1.3, 'maple');
     }
 
     // 地面深苔秋叶毯
@@ -928,7 +921,7 @@ export class ForestBackdrop {
     // 曲折深色樱木枝干 + 满树樱花云
     for (let i = 0; i < MID_TREES.length; i++) {
       const tr = MID_TREES[i];
-      this._drawMidTree(ctx, tr.x * cw, groundY + 12 * unit, tr.w * cw, tr.h * ch, tr.tilt * 1.4, '#2A1D2B', '#543A52', '#A86284', '#F4BED0', unit, t + i * 0.9);
+      this._drawMidTree(ctx, tr.x * cw, groundY + 12 * unit, tr.w * cw, tr.h * ch, tr.tilt * 1.4, '#2A1D2B', '#543A52', '#A86284', '#F4BED0', unit, t + i * 0.9, 'sakura');
     }
 
     // 悬垂纸灯笼暖光点缀（左右两侧安全带上方）
@@ -1042,18 +1035,96 @@ export class ForestBackdrop {
     ctx.restore();
   }
 
+  _drawJiangnanStoneSteps(ctx, cw, ch, groundY, unit) {
+    ctx.save();
+    const stepCount = 7;
+    const horizonY = groundY + 14 * unit;
+    const bottomY = Math.min(ch - 36 * unit, groundY + 295 * unit);
+    const vanishX = cw * 0.49;
+
+    for (let i = 0; i < stepCount; i += 1) {
+      const t = i / (stepCount - 1);
+      const depth = Math.pow(t, 1.48);
+      const sy = horizonY + (bottomY - horizonY) * depth;
+      const halfWTop = (42 + depth * 112) * unit;
+      const halfWBot = (48 + depth * 126) * unit;
+      const stepH = (11 + depth * 20) * unit;
+      const driftX = Math.sin(i * 1.15) * (6 + depth * 10) * unit;
+      const cx = vanishX + driftX;
+
+      // 接地软暗边 AO（偏右下 35°）
+      ctx.fillStyle = `rgba(38, 46, 36, ${(0.20 + depth * 0.14).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(cx - halfWTop + 2 * unit, sy + 3 * unit);
+      ctx.lineTo(cx + halfWTop + 4 * unit, sy + 3 * unit);
+      ctx.lineTo(cx + halfWBot + 5 * unit, sy + stepH + 6 * unit);
+      ctx.lineTo(cx - halfWBot + 2 * unit, sy + stepH + 6 * unit);
+      ctx.closePath();
+      ctx.fill();
+
+      // 主石板梯形（左上方受光更亮）
+      const sg = ctx.createLinearGradient(cx - halfWBot, sy, cx + halfWBot, sy + stepH);
+      sg.addColorStop(0, i % 2 === 0 ? 'rgba(202, 206, 194, 0.84)' : 'rgba(190, 196, 184, 0.82)');
+      sg.addColorStop(0.65, 'rgba(164, 170, 158, 0.78)');
+      sg.addColorStop(1, 'rgba(132, 140, 128, 0.74)');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.moveTo(cx - halfWTop, sy);
+      ctx.lineTo(cx + halfWTop, sy + (i % 2 === 0 ? 1 : -1) * 1.4 * unit);
+      ctx.lineTo(cx + halfWBot, sy + stepH);
+      ctx.lineTo(cx - halfWBot, sy + stepH + (i % 2 === 0 ? -1 : 1) * 1.2 * unit);
+      ctx.closePath();
+      ctx.fill();
+
+      // 错缝分割线与细石裂纹（确定性种子，无闪烁）
+      ctx.strokeStyle = 'rgba(72, 80, 68, 0.32)';
+      ctx.lineWidth = Math.max(1, 1.4 * unit);
+      const splitRatio = i % 2 === 0 ? -0.22 : 0.24;
+      const sxTop = cx + halfWTop * splitRatio;
+      const sxBot = cx + halfWBot * (splitRatio * 1.08);
+      ctx.beginPath();
+      ctx.moveTo(sxTop, sy + 1 * unit);
+      ctx.lineTo(sxBot, sy + stepH - 1 * unit);
+      ctx.stroke();
+
+      // 石阶边缘青苔簇（破除直线塑料感）
+      ctx.fillStyle = 'rgba(84, 114, 68, 0.56)';
+      const mossSide = i % 2 === 0 ? -1 : 1;
+      const mx = cx + mossSide * (halfWBot * 0.78);
+      ctx.beginPath();
+      ctx.ellipse(mx, sy + stepH * 0.82, (12 + depth * 10) * unit, (4 + depth * 3.5) * unit, mossSide * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   _drawGroundLeaves(ctx, cw, groundY, unit, color, count) {
     ctx.save();
-    ctx.fillStyle = color;
-    ctx.globalAlpha = 0.68;
     for (let i = 0; i < count; i++) {
-      const lx = (((i * 113 + 35) % 92) + 4) / 100 * cw;
-      const ly = groundY + (24 + ((i * 53) % 96)) * unit;
+      const depth = ((i * 53) % 96) / 96;
+      const lx = (((i * 113 + 35) % 90) + 5) / 100 * cw;
+      const ly = groundY + (22 + depth * 124) * unit;
+      const scale = 0.72 + depth * 0.58;
+      const rot = (i % 2 === 0 ? 1 : -1) * (0.20 + (i % 5) * 0.15);
+      const rw = (11 + (i % 3) * 3) * unit * scale;
+      const rh = (5.2 + (i % 2) * 1.6) * unit * scale;
+
       ctx.save();
       ctx.translate(lx, ly);
-      ctx.rotate((i % 2 === 0 ? 1 : -1) * (0.25 + (i % 4) * 0.14));
+      // 接地压影（统一左上主光 -> 投影偏右下）
+      ctx.fillStyle = 'rgba(32, 36, 26, 0.24)';
       ctx.beginPath();
-      ctx.ellipse(0, 0, (11 + (i % 3) * 3) * unit, (5 + (i % 2) * 1.5) * unit, 0, 0, Math.PI * 2);
+      ctx.ellipse(3.2 * unit * scale, 2.8 * unit * scale, rw * 0.96, rh * 0.82, rot, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.rotate(rot);
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.62 + depth * 0.22;
+      ctx.beginPath();
+      ctx.moveTo(-rw, 0);
+      ctx.quadraticCurveTo(-rw * 0.2, -rh * 1.15, rw, 0);
+      ctx.quadraticCurveTo(-rw * 0.1, rh * 1.05, -rw, 0);
+      ctx.closePath();
       ctx.fill();
       ctx.restore();
     }
@@ -1064,17 +1135,20 @@ export class ForestBackdrop {
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.fillStyle = color;
+    const ridgeY = (u) => (
+      baseY
+      + Math.sin(u * Math.PI * 2.2 + phase) * amp
+      + Math.cos(u * Math.PI * 4.7 - phase * 1.3) * amp * 0.42
+      + Math.sin(u * Math.PI * 8.3 + phase * 0.7) * amp * 0.16
+    );
     ctx.beginPath();
     ctx.moveTo(0, ch);
-    ctx.lineTo(0, baseY + Math.sin(phase) * amp * 0.4);
-    const steps = 6;
+    ctx.lineTo(0, ridgeY(0));
+    const steps = 10;
     for (let i = 1; i <= steps; i++) {
       const u = i / steps;
-      const x = u * cw;
-      const y = baseY + Math.sin(u * Math.PI * 2.1 + phase) * amp + Math.cos(u * Math.PI * 3.4 - phase) * amp * 0.35;
-      const px = ((i - 0.5) / steps) * cw;
-      const py = baseY + Math.sin(((i - 0.5) / steps) * Math.PI * 2.1 + phase) * amp * 1.15;
-      ctx.quadraticCurveTo(px, py, x, y);
+      const mu = (i - 0.5) / steps;
+      ctx.quadraticCurveTo(mu * cw, ridgeY(mu), u * cw, ridgeY(u));
     }
     ctx.lineTo(cw, ch);
     ctx.closePath();
@@ -1091,52 +1165,115 @@ export class ForestBackdrop {
     ctx.fillRect(0, cy - h * 0.5, cw, h);
   }
 
-  _drawMidTree(ctx, x, baseY, trunkW, height, tilt, darkCol, lightCol, canopyMid, canopyLight, unit, phase) {
+  _drawMidTree(ctx, x, baseY, trunkW, height, tilt, darkCol, lightCol, canopyMid, canopyLight, unit, phase, speciesStyle = 'ginkgo') {
     const topX = x + Math.sin(tilt) * height;
     const topY = baseY - height;
-    const sway = Math.sin(phase * 0.8) * 3 * unit;
+    const sway = Math.sin(phase * 0.8) * 3.5 * unit;
+    const curveScale = speciesStyle === 'sakura' ? 0.56 : speciesStyle === 'maple' ? 0.46 : 0.34;
+    const flareScale = speciesStyle === 'sakura' ? 1.12 : speciesStyle === 'maple' ? 0.88 : 0.96;
+    const curveShift = Math.sin(phase * 1.7 + tilt * 3) * (trunkW * curveScale);
 
     ctx.save();
-    // 树干主体
-    const tg = ctx.createLinearGradient(x - trunkW * 0.5, baseY, x + trunkW * 0.5, baseY);
-    tg.addColorStop(0, darkCol);
-    tg.addColorStop(0.7, darkCol);
-    tg.addColorStop(1, lightCol);
+    // 接地根部 AO 暗影（纯椭圆渐变叠加，零 shadowBlur）
+    ctx.fillStyle = 'rgba(28, 30, 22, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(x + trunkW * 0.16, baseY + 10 * unit, trunkW * 1.18, 12 * unit, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 有机微曲树干主体（根部喇叭口 root flare + 统一左上主光）
+    const tg = ctx.createLinearGradient(x - trunkW * 0.7, baseY, x + trunkW * 0.7, baseY);
+    tg.addColorStop(0, lightCol);
+    tg.addColorStop(0.28, darkCol);
+    tg.addColorStop(1, darkCol);
     ctx.fillStyle = tg;
     ctx.beginPath();
-    ctx.moveTo(x - trunkW * 0.78, baseY + 12 * unit);
-    ctx.quadraticCurveTo(x - trunkW * 0.48, baseY - height * 0.35, topX - trunkW * 0.28, topY);
+    ctx.moveTo(x - trunkW * flareScale, baseY + 12 * unit);
+    ctx.bezierCurveTo(
+      x - trunkW * 0.56 + curveShift * 0.3,
+      baseY - height * 0.18,
+      x - trunkW * 0.44 + curveShift,
+      baseY - height * 0.58,
+      topX - trunkW * 0.28,
+      topY
+    );
     ctx.lineTo(topX + trunkW * 0.28, topY);
-    ctx.quadraticCurveTo(x + trunkW * 0.48, baseY - height * 0.35, x + trunkW * 0.78, baseY + 12 * unit);
+    ctx.bezierCurveTo(
+      x + trunkW * 0.44 + curveShift,
+      baseY - height * 0.58,
+      x + trunkW * 0.56 + curveShift * 0.3,
+      baseY - height * 0.18,
+      x + trunkW * (flareScale + 0.02),
+      baseY + 12 * unit
+    );
     ctx.closePath();
     ctx.fill();
 
-    // 侧枝
-    const branchDir = tilt >= 0 ? 1 : -1;
-    ctx.strokeStyle = darkCol;
-    ctx.lineWidth = Math.max(4, trunkW * 0.26);
-    ctx.lineCap = 'round';
+    // 纵向确定性树皮裂纹与左上边缘受光反光
+    ctx.strokeStyle = 'rgba(24, 18, 14, 0.28)';
+    ctx.lineWidth = Math.max(1, 1.8 * unit);
+    for (let f = -1; f <= 1; f += 1) {
+      const fx = x + f * trunkW * 0.22;
+      ctx.beginPath();
+      ctx.moveTo(fx, baseY - height * (0.10 + (f + 1) * 0.08));
+      ctx.quadraticCurveTo(fx + curveShift * 0.45 + f * 3 * unit, baseY - height * 0.44, topX + f * trunkW * 0.10, topY + height * 0.22);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(248, 224, 182, 0.26)';
+    ctx.lineWidth = Math.max(1.2, 2.2 * unit);
     ctx.beginPath();
-    ctx.moveTo(topX, topY + height * 0.26);
-    ctx.quadraticCurveTo(
-      topX + branchDir * 44 * unit,
-      topY + height * 0.16,
-      topX + branchDir * 82 * unit + sway,
-      topY + height * 0.08
+    ctx.moveTo(x - trunkW * 0.80, baseY + 6 * unit);
+    ctx.bezierCurveTo(
+      x - trunkW * 0.46 + curveShift * 0.3,
+      baseY - height * 0.18,
+      x - trunkW * 0.36 + curveShift,
+      baseY - height * 0.58,
+      topX - trunkW * 0.24,
+      topY
     );
     ctx.stroke();
 
-    // 柔和远枝树叶团
-    ctx.globalAlpha = 0.82;
+    // 一级/二级自然分叉枝条
+    const branchDir = tilt >= 0 ? 1 : -1;
+    ctx.strokeStyle = darkCol;
+    ctx.lineWidth = Math.max(3.5, trunkW * 0.24);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(topX, topY + height * 0.28);
+    ctx.quadraticCurveTo(
+      topX + branchDir * 42 * unit,
+      topY + height * 0.17,
+      topX + branchDir * 86 * unit + sway,
+      topY + height * 0.07
+    );
+    ctx.stroke();
+
+    ctx.lineWidth = Math.max(2.2, trunkW * 0.14);
+    ctx.beginPath();
+    ctx.moveTo(topX - branchDir * trunkW * 0.1, topY + height * 0.38);
+    ctx.quadraticCurveTo(
+      topX - branchDir * 36 * unit,
+      topY + height * 0.28,
+      topX - branchDir * 68 * unit + sway * 0.6,
+      topY + height * 0.18
+    );
+    ctx.stroke();
+
+    // 按树种差异化叶冠轮廓（银杏层叠扇团 / 枫树扁展秋冠 / 夜樱横斜云簇）
+    const clusterRX = speciesStyle === 'sakura' ? 66 : speciesStyle === 'maple' ? 60 : 54;
+    const clusterRY = speciesStyle === 'sakura' ? 28 : speciesStyle === 'maple' ? 24 : 36;
+    ctx.globalAlpha = speciesStyle === 'sakura' ? 0.88 : 0.84;
     ctx.fillStyle = canopyMid;
     ctx.beginPath();
-    ctx.arc(topX + branchDir * 68 * unit + sway, topY + height * 0.06, 56 * unit, 0, Math.PI * 2);
-    ctx.arc(topX + branchDir * 24 * unit + sway * 0.7, topY + height * 0.01, 48 * unit, 0, Math.PI * 2);
+    ctx.ellipse(topX + branchDir * 74 * unit + sway, topY + height * 0.06, clusterRX * unit, clusterRY * unit, branchDir * 0.12, 0, Math.PI * 2);
+    ctx.ellipse(topX + branchDir * 22 * unit + sway * 0.7, topY + height * 0.01, (clusterRX - 8) * unit, (clusterRY - 2) * unit, -0.08, 0, Math.PI * 2);
+    ctx.ellipse(topX - branchDir * 60 * unit + sway * 0.6, topY + height * 0.16, (clusterRX - 14) * unit, (clusterRY - 6) * unit, -branchDir * 0.16, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = canopyLight;
+    ctx.globalAlpha = 0.72;
     ctx.beginPath();
-    ctx.arc(topX + branchDir * 56 * unit + sway, topY + height * 0.03, 36 * unit, 0, Math.PI * 2);
+    ctx.ellipse(topX + branchDir * 52 * unit + sway, topY + height * 0.02, 34 * unit, 20 * unit, 0.12, 0, Math.PI * 2);
+    ctx.ellipse(topX - branchDir * 50 * unit + sway * 0.5, topY + height * 0.13, 24 * unit, 14 * unit, -0.18, 0, Math.PI * 2);
     ctx.fill();
     ctx.globalAlpha = 1;
 
@@ -1147,15 +1284,17 @@ export class ForestBackdrop {
     ctx.save();
     const baseR = 92 * unit;
 
-    // 后层深色叶簇
+    // 后层深色叶簇（错落椭圆 + 自然透光间隙，破除规则云朵圆弧）
     ctx.fillStyle = darkCol;
-    const backCount = 8;
+    const backCount = 9;
     for (let i = -1; i <= backCount; i++) {
-      const cx = (i / backCount) * cw + swayX * 0.65;
-      const cy = -18 * unit + Math.sin(i * 1.9) * 24 * unit + bounceY * 0.6;
-      const r = baseR * (0.95 + (Math.abs(i % 3) * 0.14));
+      const jitter = Math.sin(i * 2.7 + 0.4) * 16 * unit;
+      const cx = (i / backCount) * cw + swayX * 0.65 + jitter;
+      const cy = -24 * unit + Math.sin(i * 2.1) * 28 * unit + bounceY * 0.6;
+      const rx = baseR * (0.86 + (Math.abs(i % 3) * 0.18));
+      const ry = baseR * (0.58 + (Math.abs((i + 1) % 3) * 0.14));
       ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.ellipse(cx, cy, rx, ry, Math.sin(i * 1.4) * 0.18, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -1304,18 +1443,36 @@ export class ForestBackdrop {
     ctx.restore();
   }
 
-  _drawSunbeamsAndGroundMist(ctx, cw, ch, groundY, unit, t, pal, isNight, biomeId) {
+  _drawSunbeamsAndGroundMist(ctx, cw, ch, groundY, unit, t, pal, isNight, biomeId, climateId = 'autumn_clear', isFever = false) {
     ctx.save();
-    // 斜射柔和林间光柱（3 条缓慢呼吸）
-    const beamColor = isNight ? '220, 228, 255' : biomeId === 'kyoto_arashiyama' ? '255, 220, 168' : '255, 246, 206';
-    const baseAlpha = isNight ? 0.045 : 0.085;
-    const beamOffsets = [0.22, 0.50, 0.76];
+    // 依据生态区、气候与极度酥脆 Fever 态自适应色温与光柱强度
+    let beamColor = '255, 246, 206';
+    let baseAlpha = 0.072;
+    if (isNight || biomeId === 'black_forest' || biomeId === 'yoshino_sakura') {
+      beamColor = biomeId === 'yoshino_sakura' ? '238, 224, 255' : '210, 230, 255';
+      baseAlpha = 0.044;
+    } else if (climateId === 'misty_rain' || biomeId === 'monteverde_cloud') {
+      beamColor = '204, 232, 224';
+      baseAlpha = 0.056;
+    } else if (biomeId === 'kyoto_arashiyama' || climateId === 'golden_sun') {
+      beamColor = '255, 218, 158';
+      baseAlpha = 0.088;
+    } else if (climateId === 'quiet_snow') {
+      beamColor = '226, 240, 255';
+      baseAlpha = 0.058;
+    }
+    if (isFever) {
+      beamColor = '255, 230, 156';
+      baseAlpha = Math.min(0.135, baseAlpha + 0.036);
+    }
+    const beamOffsets = [0.18, 0.48, 0.74];
     for (let i = 0; i < beamOffsets.length; i += 1) {
       const pulse = 0.72 + 0.28 * Math.sin(t * 0.42 + i * 1.9);
       const bx = cw * beamOffsets[i];
-      const topW = (54 + i * 10) * unit;
-      const botW = (118 + i * 18) * unit;
-      const slant = (isNight ? -90 : 96) * unit;
+      const topW = (62 + i * 14) * unit;
+      const botW = (156 + i * 24) * unit;
+      // 统一左上方 ~35° 主光源方向（自然穿出树冠隙间）
+      const slant = (isNight ? 96 : 168) * unit;
       const grad = ctx.createLinearGradient(bx, ch * 0.05, bx + slant, groundY + 40 * unit);
       grad.addColorStop(0, `rgba(${beamColor}, ${(baseAlpha * pulse).toFixed(3)})`);
       grad.addColorStop(0.55, `rgba(${beamColor}, ${(baseAlpha * 0.48 * pulse).toFixed(3)})`);

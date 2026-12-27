@@ -161,6 +161,24 @@ export const ACHIEVEMENTS = [
     dewReward: 120,
     check: (s) => (Number(s?.totalLeavesCrunched) || 0) >= 500,
   },
+  {
+    id: 'wind_streak_3',
+    title: '听风三日',
+    desc: '连续 3 天来林间听风打卡',
+    iconType: 'wind',
+    color: '#5D9B84',
+    dewReward: 45,
+    check: (s) => Math.max(Number(s?.listenStreak) || 0, Number(s?.longestListenStreak) || 0) >= 3,
+  },
+  {
+    id: 'wind_streak_7',
+    title: '林间守望者',
+    desc: '连续 7 天来林间听风打卡',
+    iconType: 'wind',
+    color: '#C89236',
+    dewReward: 100,
+    check: (s) => Math.max(Number(s?.listenStreak) || 0, Number(s?.longestListenStreak) || 0) >= 7,
+  },
 ];
 
 export const ACHIEVEMENTS_BY_ID = Object.create(null);
@@ -227,6 +245,8 @@ export function getAchievementProgress(badgeId, storeState = {}) {
     botanist_half: { current: Array.isArray(safe?.unlockedTrees) ? new Set(safe.unlockedTrees).size : 0, target: 7 },
     biome_traveler: { current: countClearedLevels(safe?.levelStars), target: 3 },
     forest_master: { current: countClearedLevels(safe?.levelStars), target: 6 },
+    wind_streak_3: { current: Math.max(Number(safe?.listenStreak) || 0, Number(safe?.longestListenStreak) || 0), target: 3 },
+    wind_streak_7: { current: Math.max(Number(safe?.listenStreak) || 0, Number(safe?.longestListenStreak) || 0), target: 7 },
   };
   const entry = Object.prototype.hasOwnProperty.call(progressMap, badgeId)
     ? progressMap[badgeId]
@@ -399,6 +419,22 @@ export function drawAchievementBadge(ctx, badge, x, y, radius, unlocked, pulseTi
     case 'leaf_burst':
       // 百叶星爆图标
       _drawStarIcon(ctx, 0, 0, k * 0.92, k * 0.42, 8);
+      break;
+    case 'wind':
+      // 清风听声曲线图标
+      ctx.beginPath();
+      ctx.moveTo(-k * 0.85, -k * 0.34);
+      ctx.quadraticCurveTo(-k * 0.1, -k * 0.62, k * 0.58, -k * 0.34);
+      ctx.arc(k * 0.58, -k * 0.54, k * 0.2, Math.PI / 2, -Math.PI * 0.7, true);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-k * 0.92, k * 0.06);
+      ctx.quadraticCurveTo(0, -k * 0.16, k * 0.86, k * 0.06);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-k * 0.62, k * 0.48);
+      ctx.quadraticCurveTo(0, k * 0.26, k * 0.52, k * 0.48);
+      ctx.stroke();
       break;
     default:
       // 经典叶片图标

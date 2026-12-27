@@ -80,6 +80,63 @@ function drawWrappedText(ctx, text, cx, startY, maxWidth, lineHeight, maxLines =
 }
 
 /**
+ * 根据通关星级、图鉴完整度与单局高光数据，按优先级生成差异化分享海报文案。
+ * 优先级：满星全图鉴 > 连击高光 (maxCombo >= 12) > 霜叶高光 (frostShattered >= 6) > 常规/首次通关兜底。
+ */
+export function resolveShareHighlightCopy(context = {}) {
+  const safe = context && typeof context === 'object' ? context : {};
+  const rank = safe.rankInfo && typeof safe.rankInfo === 'object' ? safe.rankInfo : {};
+  const storeState = safe.storeState && typeof safe.storeState === 'object' ? safe.storeState : {};
+  const rs = safe.roundStats && typeof safe.roundStats === 'object' ? safe.roundStats : {};
+
+  const totalStars = Math.max(0, Number(rank.totalStars) || 0);
+  const unlockedTreeCount = Array.isArray(storeState.unlockedTrees) ? new Set(storeState.unlockedTrees).size : 0;
+  const maxCombo = Math.max(0, Math.floor(Number(rs.maxCombo ?? safe.maxCombo) || 0));
+  const frostShattered = Math.max(0, Math.floor(Number(rs.frostShattered ?? safe.frostShattered) || 0));
+  const stars = Math.max(0, Math.min(3, Math.floor(Number(safe.stars) || 0)));
+  const roundsCompleted = Math.max(0, Math.floor(Number(storeState?.stats?.roundsCompleted) || 0));
+  const listenStreak = Math.max(0, Math.floor(Number(storeState.listenStreak) || 0));
+
+  if (totalStars >= 18 && unlockedTreeCount >= TREES.length) {
+    return {
+      variant: 'full_mastery',
+      tag: '满星全图鉴',
+      headline: '六境满星 · 万木归册',
+      subline: `全部 6 章满 3 星，${TREES.length} 种森林标本已集齐`,
+      footer: listenStreak > 0 ? `林深有风 · 连续听风 ${listenStreak} 天` : '林深有风 · 十八星已满',
+    };
+  }
+  if (maxCombo >= 12) {
+    return {
+      variant: 'combo_highlight',
+      tag: '连击高光',
+      headline: `连击 ${maxCombo} · 一气呵成`,
+      subline: '指尖脆响如骤雨落阶，解压节奏拉满',
+      footer: listenStreak > 0 ? `顺风连击 · 连续听风 ${listenStreak} 天` : '顺风连击 · 咔嚓不停',
+    };
+  }
+  if (frostShattered >= 6) {
+    return {
+      variant: 'frost_highlight',
+      tag: '霜叶高光',
+      headline: `破霜 ${frostShattered} 片 · 寒夜清脆`,
+      subline: '冰晶随指尖轻碎，把冬夜烦恼留在林外',
+      footer: listenStreak > 0 ? `霜落有声 · 连续听风 ${listenStreak} 天` : '霜落有声 · 心绪晴朗',
+    };
+  }
+
+  const fallbackTag = stars >= 3 ? '三星通关' : roundsCompleted <= 1 ? '初入林间' : '林间处方';
+  const regionSub = [safe.region, safe.subtitle].filter(Boolean).join(' · ');
+  return {
+    variant: 'default',
+    tag: fallbackTag,
+    headline: String(safe.levelName || safe.biomeName || '咔嚓森林'),
+    subline: regionSub || '把烦躁化作林间脆响',
+    footer: listenStreak > 0 ? `今日宜深呼吸 · 连续听风 ${listenStreak} 天` : '今日宜深呼吸 · 听一声干叶脆响',
+  };
+}
+
+/**
  * 将 9:16 分享海报绘制到任意 Canvas 2D 上下文（同时用于页内预览与 1080×1920 高清导出）。
  */
 export function renderSharePoster(ctx, width, height, payload = {}) {
@@ -132,15 +189,40 @@ export function renderSharePoster(ctx, width, height, payload = {}) {
   ctx.font = `bold ${22 * s}px ${font}`;
   ctx.fillText('咔嚓森林 · 树叶捏压解压馆', width / 2, 66 * s);
 
+  const highlight = resolveShareHighlightCopy({
+    rankInfo: rank,
+    storeState,
+    roundStats: payload.roundStats,
+    stars: payload.stars,
+    levelName: payload.levelName,
+    biomeName: biome.name,
+    region: biome.region,
+    subtitle: biome.subtitle,
+  });
+
   if (cardType === 'settlement') {
     // ===== 通关解压处方海报 =====
     ctx.font = `bold ${38 * s}px ${font}`;
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillText(payload.levelName || biome.name, width / 2, 126 * s);
+    ctx.fillText(highlight.headline, width / 2, 124 * s, width - 88 * s);
 
     ctx.font = `${19 * s}px ${font}`;
-    ctx.fillStyle = 'rgba(255, 248, 228, 0.9)';
-    ctx.fillText(`${biome.region} · ${biome.subtitle}`, width / 2, 168 * s);
+    ctx.fillStyle = 'rgba(255, 248, 228, 0.92)';
+    ctx.fillText(highlight.subline, width / 2, 164 * s, width - 88 * s);
+
+    // 差异化高光角标胶囊
+    ctx.fillStyle = highlight.variant === 'full_mastery'
+      ? 'rgba(220, 164, 52, 0.92)'
+      : highlight.variant === 'combo_highlight'
+        ? 'rgba(204, 108, 62, 0.90)'
+        : highlight.variant === 'frost_highlight'
+          ? 'rgba(76, 152, 188, 0.90)'
+          : 'rgba(66, 48, 28, 0.56)';
+    roundRect(ctx, width / 2 - 74 * s, 180 * s, 148 * s, 26 * s, 13 * s);
+    ctx.fill();
+    ctx.fillStyle = '#FFF9E8';
+    ctx.font = `bold ${14 * s}px ${font}`;
+    ctx.fillText(highlight.tag, width / 2, 193 * s, 132 * s);
 
     // 星级徽章
     const stars = Math.max(0, Math.min(3, Number(payload.stars) || 0));
@@ -164,7 +246,7 @@ export function renderSharePoster(ctx, width, height, payload = {}) {
     leafRenderer.drawLeaf(
       ctx,
       tree.id,
-      tree.visual.leafColors[0],
+      tree?.visual?.leafColors?.[0] || '#E8C245',
       width / 2,
       376 * s,
       1.0 * s,
@@ -181,7 +263,7 @@ export function renderSharePoster(ctx, width, height, payload = {}) {
 
     ctx.fillStyle = '#4B2F14';
     ctx.font = `bold ${68 * s}px ${font}`;
-    ctx.fillText(String(payload.score || 0), width / 2, 588 * s);
+    ctx.fillText(String(payload.score || 0), width / 2, 588 * s, width - 120 * s);
 
     // 治愈处方文案卡片
     ctx.fillStyle = 'rgba(255, 250, 238, 0.92)';
@@ -298,7 +380,7 @@ export function renderSharePoster(ctx, width, height, payload = {}) {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#6E5032';
   ctx.font = `${16 * s}px ${font}`;
-  ctx.fillText('今日宜深呼吸 · 听一声干叶脆响', 48 * s, height - 66 * s);
+  ctx.fillText(highlight.footer, 48 * s, height - 66 * s, width - 172 * s);
 
   ctx.restore();
 }

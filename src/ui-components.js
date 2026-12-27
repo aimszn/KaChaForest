@@ -1210,7 +1210,7 @@ export function drawAchievementsGallery(ctx, app, session) {
   ctx.fill();
   ctx.fillStyle = '#FFF6DC';
   const hText = hist.length > 0
-    ? `最近旅途：${hist[0].label} · ${hist[0].score}分 · ${'★'.repeat(hist[0].stars || 1)}`
+    ? `最近旅途：${hist[0].label} · ${hist[0].score}分 · ${'★'.repeat(Math.max(0, Math.min(3, Number(hist[0].stars) || 0))) || '未通关'}`
     : '完成任意森林关卡，在此记录你的治愈旅途';
   app.drawFittedText(ctx, hText, app.W / 2, histY + 29, areaW - 24, 38, {
     fontSize: 22,

@@ -288,6 +288,7 @@ export const session = {
     canopyShakes: 0,
     frostShattered: 0,
     kingDefeated: 0,
+    maxCombo: 0,
   },
 
   leaves: [],
@@ -427,6 +428,7 @@ function resetRoundStats() {
     canopyShakes: 0,
     frostShattered: 0,
     kingDefeated: 0,
+    maxCombo: 0,
   };
 }
 
@@ -846,7 +848,7 @@ function spawnWaveLeaf(tree, bounds) {
       opts.isFrosted = true;
     } else if (r < (lv.frostRate || 0) * waveMul + (lv.wetRate || 0) * waveMul + wetBonus * 0.4) {
       opts.isWet = true;
-    } else if (r < (lv.frostRate || 0) * waveMul + (lv.wetRate || 0) * waveMul + (lv.goldenRate || 0) * (session.wave === 3 ? 1.35 : 0.85) + goldenBonus) {
+    } else if (r < (lv.frostRate || 0) * waveMul + (lv.wetRate || 0) * waveMul + wetBonus * 0.4 + (lv.goldenRate || 0) * (session.wave === 3 ? 1.35 : 0.85) + goldenBonus) {
       opts.isGolden = true;
     } else if (Math.random() < (lv.thickRate || 0) * waveMul) {
       opts.forceThick = true;
@@ -1025,6 +1027,25 @@ function advanceComboAndFever(mode) {
     session.comboCount = 1;
   }
   session.comboTimer = COMBO_WINDOW;
+  if (session.mode === 'playing') {
+    session.roundStats.maxCombo = Math.max(session.roundStats.maxCombo || 0, session.comboCount);
+    const milestoneLabels = {
+      5: '5 连脆 · 渐入佳境',
+      10: '10 连脆 · 咔嚓韵律',
+      15: '15 连脆 · 森林交响',
+      20: '20 连脆 · 极致解压',
+    };
+    const mText = milestoneLabels[session.comboCount];
+    if (mText) {
+      const b = session.playableBounds;
+      spawnBubble(mText, (b.left + b.right) * 0.5, b.top + 110, {
+        size: 32,
+        color: '#FFE680',
+        maxLife: 1.1,
+        vy: -42,
+      });
+    }
+  }
 
   if (!session.isFever && session.mode === 'playing') {
     session.feverEnergy = Math.min(100, session.feverEnergy + (session.wave === 3 ? 16 : 9));
@@ -1207,6 +1228,8 @@ function shatterLeaf(leaf, app, mode, opts = {}) {
         isKing: false,
         crackLevel: leaf.crackLevel,
         isFever: session.isFever && mode === 'detail',
+        comboCount: mode === 'detail' ? session.comboCount : 0,
+        drynessMultiplier: tree.drynessMultiplier || 1.0,
       });
     }
     if (app && typeof app.vibrate === 'function') app.vibrate();
@@ -1215,7 +1238,7 @@ function shatterLeaf(leaf, app, mode, opts = {}) {
 
   if (session.mode === 'playing') {
     session.score += pts;
-    session.leavesCrunched += 1;
+    if (!opts.skipScore) session.leavesCrunched += 1;
     if (!leaf.isBonus && !leaf.isKing) {
       session.waveCleared += 1;
     }
@@ -1235,7 +1258,7 @@ function shatterLeaf(leaf, app, mode, opts = {}) {
   const idx = session.leaves.indexOf(leaf);
   if (idx >= 0) session.leaves.splice(idx, 1);
 
-  if (session.mode === 'playing') {
+  if (session.mode === 'playing' && !opts.deferWaveCheck) {
     advanceWaveIfReady();
   }
 }
@@ -1245,7 +1268,10 @@ function burstPile(pile, app) {
   const targets = pile.leaves.slice();
   const count = targets.length;
   for (let i = 0; i < count; i += 1) {
-    shatterLeaf(targets[i], app, 'detail', { fromPile: true });
+    shatterLeaf(targets[i], app, 'detail', { fromPile: true, deferWaveCheck: true });
+  }
+  if (session.mode === 'playing') {
+    advanceWaveIfReady();
   }
   const pileBonus = 25 * count;
   if (session.mode === 'playing') {
@@ -1326,6 +1352,7 @@ export function startRound(app, treeId) {
   session.activeTreeId = tree.id;
   session.activeBiomeId = lv ? lv.biomeId : getBiomeForTree(tree.id).id;
   session.mode = 'playing';
+  session.lastDraw = null;
   session.leaves = [];
   session.piles = [];
   session.wave = 1;
@@ -1540,6 +1567,7 @@ export function setSpecimenPage(page) {
 export function backToStump(app) {
   session.mode = 'stump';
   session.activeLevelId = null;
+  session.climateOverrideId = null;
   session.activeBiomeId = getBiomeForTree(session.activeTreeId).id;
   session.leaves = [];
   session.piles = [];
@@ -1856,7 +1884,7 @@ export function tapAt(p, app, box, mode = 'feed') {
       if (hitLeaf.isWet) {
         hitLeaf.isWet = false;
         hitLeaf.popPulse = 0.24;
-        session.roundStats.dewDried = (session.roundStats.dewDried || 0) + 1;
+        if (session.mode === 'playing') session.roundStats.dewDried = (session.roundStats.dewDried || 0) + 1;
         spawnDewDropFX(hitLeaf.x, hitLeaf.y);
         if (app && app.audio && typeof app.audio.playDewPop === 'function') {
           app.audio.playDewPop();
@@ -1871,7 +1899,7 @@ export function tapAt(p, app, box, mode = 'feed') {
       if (hitLeaf.isFrosted) {
         hitLeaf.isFrosted = false;
         hitLeaf.popPulse = 0.26;
-        session.roundStats.frostShattered = (session.roundStats.frostShattered || 0) + 1;
+        if (session.mode === 'playing') session.roundStats.frostShattered = (session.roundStats.frostShattered || 0) + 1;
         spawnFrostBreakFX(hitLeaf.x, hitLeaf.y);
         if (app && app.audio && typeof app.audio.playLeafCrunch === 'function') {
           app.audio.playLeafCrunch('cedar', { isGolden: false });
@@ -2092,6 +2120,8 @@ export function endHold(app) {
     const targetId = session.hold.targetId;
     session.hold.active = false;
     session.hold.charge = 0;
+    session.hold.targetType = null;
+    session.hold.targetId = null;
     if (type === 'king') {
       const king = session.leaves.find((l) => l.id === targetId || l.isKing);
       if (king) shatterLeaf(king, app, 'detail');
@@ -2271,7 +2301,7 @@ export function renderSessionWorld(ctx, app) {
         ctx.font = `bold 30px ${app.font}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        const hint = '长按 0.5 秒爆裂';
+        const hint = `长按 ${HOLD_DURATION} 秒爆裂`;
         ctx.strokeText(hint, l.x, l.y + l.hitRadius + 38);
         ctx.fillText(hint, l.x, l.y + l.hitRadius + 38);
         ctx.restore();

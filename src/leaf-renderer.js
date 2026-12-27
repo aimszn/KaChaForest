@@ -732,6 +732,15 @@ export class LeafRenderer {
     ctx.fillStyle = shadeGrad;
     ctx.fill(leaf.outline, fillRule);
 
+    // 逆光半透叶缘高光（轻微内缩受光感，零 shadowBlur）
+    ctx.save();
+    ctx.globalAlpha *= isGolden || isKing ? 0.48 : 0.24;
+    ctx.strokeStyle = isWet ? '#E4FAFF' : isGolden || isKing ? '#FFFBE0' : '#FFF4D4';
+    ctx.lineWidth = isKing ? 2.4 : 1.6;
+    ctx.translate(-1.2, -1.6);
+    ctx.stroke(leaf.outline);
+    ctx.restore();
+
     // 外边缘柔和描边 / 鎏金流光边 / 树王金边
     if (isGolden || isFever || isKing) {
       ctx.strokeStyle = isKing ? '#FFF0A6' : isGolden ? '#FFE98A' : 'rgba(255, 230, 130, 0.9)';
@@ -1151,13 +1160,83 @@ export class LeafRenderer {
   }
 
   /**
+   * 绘制吉野山专属彩蛋道具：夜樱花枝（弯曲褐枝 + 双朵五瓣月夜樱花 + 金蕊微光）。
+   */
+  drawSakuraTwig(ctx, x, y, scale = 1, rotation = 0, opts = {}) {
+    if (!ctx) return;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rotation);
+    ctx.scale(scale, scale);
+    ctx.globalAlpha = opts.alpha !== undefined ? opts.alpha : 1;
+
+    // 柔暖微光衬底（零 shadowBlur）
+    const glow = ctx.createRadialGradient(0, -6, 4, 0, -6, 40);
+    glow.addColorStop(0, 'rgba(255, 214, 232, 0.42)');
+    glow.addColorStop(1, 'rgba(255, 214, 232, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, -6, 40, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 弯曲樱枝主干与分杈
+    ctx.strokeStyle = '#5A3A36';
+    ctx.lineWidth = 4.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-26, 28);
+    ctx.quadraticCurveTo(-4, 6, 22, -24);
+    ctx.stroke();
+
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(-2, 4);
+    ctx.quadraticCurveTo(-18, -6, -24, -18);
+    ctx.stroke();
+
+    const drawBlossom = (bx, by, r, rot) => {
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(rot);
+      for (let i = 0; i < 5; i += 1) {
+        const a = (i / 5) * Math.PI * 2 - Math.PI / 2;
+        ctx.save();
+        ctx.rotate(a);
+        const pg = ctx.createLinearGradient(0, 0, 0, -r * 1.15);
+        pg.addColorStop(0, '#F7A8C4');
+        pg.addColorStop(1, '#FFF1F6');
+        ctx.fillStyle = pg;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(-r * 0.56, -r * 0.55, -r * 0.16, -r * 1.08);
+        ctx.lineTo(0, -r * 0.90);
+        ctx.lineTo(r * 0.16, -r * 1.08);
+        ctx.quadraticCurveTo(r * 0.56, -r * 0.55, 0, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = '#FFE28A';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+
+    drawBlossom(12, -14, 17, 0.2);
+    drawBlossom(-19, -15, 13, -0.35);
+
+    ctx.restore();
+  }
+
+  /**
    * 统一道具分发渲染（松果/橡果/双翅果/绒球果/夜樱花枝）。
    */
   drawProp(ctx, propType, x, y, scale = 1, rotation = 0, opts = {}) {
     if (propType === 'acorn') return this.drawAcorn(ctx, x, y, scale, rotation, opts);
     if (propType === 'samara') return this.drawSamara(ctx, x, y, scale, rotation, opts);
     if (propType === 'seedball') return this.drawSeedBall(ctx, x, y, scale, rotation, opts);
-    if (propType === 'sakura_twig') return this.drawSamara(ctx, x, y, scale, rotation, opts);
+    if (propType === 'sakura_twig') return this.drawSakuraTwig(ctx, x, y, scale, rotation, opts);
     return this.drawPinecone(ctx, x, y, scale, rotation, opts);
   }
 

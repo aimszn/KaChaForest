@@ -143,6 +143,24 @@ export const ACHIEVEMENTS = [
     dewReward: 120,
     check: (s) => countClearedLevels(s.levelStars) >= 6,
   },
+  {
+    id: 'dew_master',
+    title: '露珠匠人',
+    desc: '累计抖干 25 片露水叶',
+    iconType: 'dew',
+    color: '#4CA8B8',
+    dewReward: 80,
+    check: (s) => (Number(s?.stats?.dewDried) || 0) >= 25,
+  },
+  {
+    id: 'half_thousand_crunch',
+    title: '五百叶归心',
+    desc: '累计捏碎 500 片树叶',
+    iconType: 'leaf_burst',
+    color: '#C8783A',
+    dewReward: 120,
+    check: (s) => (Number(s?.totalLeavesCrunched) || 0) >= 500,
+  },
 ];
 
 export const ACHIEVEMENTS_BY_ID = Object.create(null);
@@ -160,15 +178,17 @@ export const GROWTH_RANKS = [
 ];
 
 export function computeGrowthXp(storeState = {}) {
-  const leaves = Math.max(0, Math.floor(Number(storeState.totalLeavesCrunched) || 0));
-  const stars = countTotalStars(storeState.levelStars);
-  const badges = Array.isArray(storeState.unlockedBadges) ? storeState.unlockedBadges.length : 0;
-  const trees = Array.isArray(storeState.unlockedTrees) ? storeState.unlockedTrees.length : 0;
+  const safe = storeState && typeof storeState === 'object' ? storeState : {};
+  const leaves = Math.max(0, Math.floor(Number(safe.totalLeavesCrunched) || 0));
+  const stars = countTotalStars(safe.levelStars);
+  const badges = Array.isArray(safe.unlockedBadges) ? new Set(safe.unlockedBadges).size : 0;
+  const trees = Array.isArray(safe.unlockedTrees) ? new Set(safe.unlockedTrees).size : 0;
   return leaves * 2 + stars * 40 + badges * 60 + trees * 30;
 }
 
 export function getGrowthRank(storeState = {}) {
-  const xp = computeGrowthXp(storeState);
+  const safe = storeState && typeof storeState === 'object' ? storeState : {};
+  const xp = computeGrowthXp(safe);
   let cur = GROWTH_RANKS[0];
   let next = GROWTH_RANKS[1] || null;
   for (let i = 0; i < GROWTH_RANKS.length; i += 1) {
@@ -188,16 +208,41 @@ export function getGrowthRank(storeState = {}) {
     nextTitle: next ? next.title : null,
     nextMinXp: next ? next.minXp : cur.minXp,
     progress,
-    totalStars: countTotalStars(storeState.levelStars),
-    clearedLevels: countClearedLevels(storeState.levelStars),
+    totalStars: countTotalStars(safe.levelStars),
+    clearedLevels: countClearedLevels(safe.levelStars),
   };
 }
 
 /**
  * 评估尚未解锁但已满足条件的新成就徽章。
  */
+export function getAchievementProgress(badgeId, storeState = {}) {
+  const safe = storeState && typeof storeState === 'object' ? storeState : {};
+  const owned = new Set(Array.isArray(safe.unlockedBadges) ? safe.unlockedBadges : []);
+  const unlocked = owned.has(badgeId);
+  const progressMap = {
+    dew_master: { current: Number(safe?.stats?.dewDried) || 0, target: 25 },
+    half_thousand_crunch: { current: Number(safe?.totalLeavesCrunched) || 0, target: 500 },
+    century_crunch: { current: Number(safe?.totalLeavesCrunched) || 0, target: 100 },
+    botanist_half: { current: Array.isArray(safe?.unlockedTrees) ? new Set(safe.unlockedTrees).size : 0, target: 7 },
+    biome_traveler: { current: countClearedLevels(safe?.levelStars), target: 3 },
+    forest_master: { current: countClearedLevels(safe?.levelStars), target: 6 },
+  };
+  const entry = Object.prototype.hasOwnProperty.call(progressMap, badgeId)
+    ? progressMap[badgeId]
+    : { current: unlocked ? 1 : 0, target: 1 };
+  const current = Math.max(0, Math.min(entry.target, Math.floor(entry.current)));
+  return {
+    current,
+    target: entry.target,
+    ratio: entry.target > 0 ? Math.min(1, current / entry.target) : 0,
+    unlocked,
+  };
+}
+
 export function evaluateNewAchievements(storeState = {}) {
-  const owned = new Set(Array.isArray(storeState.unlockedBadges) ? storeState.unlockedBadges : []);
+  const safe = storeState && typeof storeState === 'object' ? storeState : {};
+  const owned = new Set(Array.isArray(safe.unlockedBadges) ? safe.unlockedBadges : []);
   const newlyUnlocked = [];
   let bonusDew = 0;
   for (let i = 0; i < ACHIEVEMENTS.length; i += 1) {
@@ -205,8 +250,9 @@ export function evaluateNewAchievements(storeState = {}) {
     if (owned.has(badge.id)) continue;
     let passed = false;
     try {
-      passed = Boolean(badge.check(storeState));
-    } catch {
+      passed = Boolean(badge.check(safe));
+    } catch (err) {
+      console.warn('[achievements] check failed for badge:', badge.id, err);
       passed = false;
     }
     if (passed) {
@@ -340,6 +386,19 @@ export function drawAchievementBadge(ctx, badge, x, y, radius, unlocked, pulseTi
       ctx.bezierCurveTo(k * 1.0, -k * 0.78, k * 1.05, k * 0.15, 0, k * 0.75);
       ctx.closePath();
       ctx.fill();
+      break;
+    case 'seed':
+      // 摇落种子图标
+      ctx.beginPath();
+      ctx.moveTo(0, -k * 0.85);
+      ctx.quadraticCurveTo(k * 0.72, -k * 0.1, 0, k * 0.82);
+      ctx.quadraticCurveTo(-k * 0.72, -k * 0.1, 0, -k * 0.85);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    case 'leaf_burst':
+      // 百叶星爆图标
+      _drawStarIcon(ctx, 0, 0, k * 0.92, k * 0.42, 8);
       break;
     default:
       // 经典叶片图标

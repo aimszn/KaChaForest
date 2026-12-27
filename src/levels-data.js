@@ -16,7 +16,7 @@ export const LEVELS = [
     shortName: '江南古道',
     tagline: '初听秋声 · 轻点脆裂',
     biomeId: 'jiangnan_grove',
-    treeId: 'ginkgo',
+    treeId: 'ancient_ginkgo',
     altTreeId: 'weeping_willow',
     climateId: 'autumn_clear',
     propType: 'seedball',
@@ -34,8 +34,8 @@ export const LEVELS = [
     hasKingFinale: false,
     starGoals: [
       { star: 1, key: 'clear', label: '捏碎全部落叶' },
-      { star: 2, key: 'score', target: 360, label: '解压值 ≥ 360' },
-      { star: 3, key: 'canopy_or_score', canopyTarget: 1, scoreTarget: 540, label: '轻点树梢摇落彩蛋 / ≥540分' },
+      { star: 2, key: 'score', target: 700, label: '解压值 ≥ 700' },
+      { star: 3, key: 'canopy_or_score', canopyTarget: 1, scoreTarget: 1100, label: '轻点树梢摇落彩蛋 / ≥1100分' },
     ],
     rewardDew: 30,
     grantTreeId: null,
@@ -66,8 +66,8 @@ export const LEVELS = [
     hasKingFinale: false,
     starGoals: [
       { star: 1, key: 'clear', label: '捏碎全部落叶' },
-      { star: 2, key: 'score', target: 620, label: '解压值 ≥ 620' },
-      { star: 3, key: 'pile_or_score', pileTarget: 1, scoreTarget: 820, label: '完成 1 次聚堆爆裂 / ≥820分' },
+      { star: 2, key: 'score', target: 1050, label: '解压值 ≥ 1050' },
+      { star: 3, key: 'pile_or_score', pileTarget: 1, scoreTarget: 1600, label: '完成 1 次聚堆爆裂 / ≥1600分' },
     ],
     rewardDew: 45,
     grantTreeId: 'red_maple',
@@ -98,8 +98,8 @@ export const LEVELS = [
     hasKingFinale: false,
     starGoals: [
       { star: 1, key: 'clear', label: '捏碎全部落叶' },
-      { star: 2, key: 'score', target: 880, label: '解压值 ≥ 880' },
-      { star: 3, key: 'dew_or_score', dewTarget: 5, scoreTarget: 1180, label: '抖干 ≥ 5 片露水叶 / ≥1180分' },
+      { star: 2, key: 'score', target: 1400, label: '解压值 ≥ 1400' },
+      { star: 3, key: 'dew_or_score', dewTarget: 5, scoreTarget: 2100, label: '抖干 ≥ 5 片露水叶 / ≥2100分' },
     ],
     rewardDew: 60,
     grantTreeId: 'monstera',
@@ -130,8 +130,8 @@ export const LEVELS = [
     hasKingFinale: false,
     starGoals: [
       { star: 1, key: 'clear', label: '捏碎全部落叶' },
-      { star: 2, key: 'score', target: 1250, label: '解压值 ≥ 1250' },
-      { star: 3, key: 'fever_or_score', feverTarget: 1, scoreTarget: 1650, label: '触发 1 次极度酥脆 / ≥1650分' },
+      { star: 2, key: 'score', target: 1900, label: '解压值 ≥ 1900' },
+      { star: 3, key: 'combo_or_score', comboTarget: 12, scoreTarget: 2850, label: '最高连击 ≥ 12 / ≥2850分' },
     ],
     rewardDew: 80,
     grantTreeId: 'redwood',
@@ -162,8 +162,8 @@ export const LEVELS = [
     hasKingFinale: false,
     starGoals: [
       { star: 1, key: 'clear', label: '捏碎全部落叶' },
-      { star: 2, key: 'score', target: 1650, label: '解压值 ≥ 1650' },
-      { star: 3, key: 'frost_or_score', frostTarget: 6, scoreTarget: 2100, label: '击碎 ≥ 6 片霜叶 / ≥2100分' },
+      { star: 2, key: 'score', target: 2300, label: '解压值 ≥ 2300' },
+      { star: 3, key: 'frost_or_score', frostTarget: 6, scoreTarget: 3400, label: '击碎 ≥ 6 片霜叶 / ≥3400分' },
     ],
     rewardDew: 100,
     grantTreeId: 'cedar',
@@ -178,8 +178,8 @@ export const LEVELS = [
     biomeId: 'yoshino_sakura',
     treeId: 'moonlight_sakura',
     altTreeId: 'ancient_ginkgo',
-    climateId: 'quiet_snow',
-    propType: 'samara',
+    climateId: 'autumn_clear',
+    propType: 'sakura_twig',
     waves: [
       { wave: 1, title: '第一波 · 月下初樱', count: 13, maxOnScreen: 8, spawnGap: 0.44 },
       { wave: 2, title: '第二波 · 露霜共鸣', count: 15, maxOnScreen: 9, spawnGap: 0.38 },
@@ -194,8 +194,8 @@ export const LEVELS = [
     hasKingFinale: true,
     starGoals: [
       { star: 1, key: 'clear', label: '爆裂压轴树王巨叶' },
-      { star: 2, key: 'score', target: 2200, label: '解压值 ≥ 2200' },
-      { star: 3, key: 'score', target: 2800, label: '解压值 ≥ 2800' },
+      { star: 2, key: 'score', target: 3300, label: '解压值 ≥ 3300' },
+      { star: 3, key: 'pile_or_score', pileTarget: 2, scoreTarget: 4800, label: '聚堆爆裂 ≥ 2 次 / ≥4800分' },
     ],
     rewardDew: 150,
     grantTreeId: 'moonlight_sakura',
@@ -212,29 +212,54 @@ export function getLevelById(levelId) {
   return null;
 }
 
+Object.freeze(LEVELS);
+Object.freeze(LEVELS_BY_ID);
+
+export function getLevelDifficultyProfile(level) {
+  if (!level || !Array.isArray(level.waves)) return null;
+  const totalLeaves = level.waves.reduce((sum, w) => sum + (Number(w.count) || 0), 0);
+  const star2 = level.starGoals.find((g) => g.star === 2);
+  const star2Target = star2 ? (star2.target || star2.scoreTarget || 0) : 0;
+  return {
+    id: level.id,
+    index: level.index,
+    totalLeaves,
+    star2Target,
+    hazardRate: Number(((level.wetRate || 0) + (level.frostRate || 0) + (level.thickRate || 0)).toFixed(2)),
+    driftSpeed: Number(level.driftSpeed) || 1,
+  };
+}
+
 export function getNextLevel(levelId) {
-  const cur = getLevelById(levelId);
-  if (!cur) return LEVELS[0];
-  const idx = cur.index; // 1-based next index in 0-based array
-  return idx < LEVELS.length ? LEVELS[idx] : null;
+  const curIdx = LEVELS.findIndex((lv) => lv.id === levelId);
+  if (curIdx < 0) return null;
+  return curIdx + 1 < LEVELS.length ? LEVELS[curIdx + 1] : null;
 }
 
 /**
- * 计算某关本次获得的星数（1..3）与逐项达成明细。
+ * 计算某关本次获得的星数（0..3）与逐项达成明细。
+ * 当调用方明确传入 cleared: false 或未达成通关条件时返回 0 星。
  */
 export function evaluateLevelStars(level, summary = {}) {
   const breakdown = [];
   if (!level) return { stars: 0, breakdown };
 
+  const safeSummary = summary && typeof summary === 'object' ? summary : {};
   let stars = 0;
-  const score = Number(summary.score) || 0;
-  const rs = summary.roundStats || {};
+  const score = Math.max(0, Number(safeSummary.score) || 0);
+  const leavesCrunched = Math.max(0, Number(safeSummary.leavesCrunched) || 0);
+  const rs = safeSummary.roundStats && typeof safeSummary.roundStats === 'object' ? safeSummary.roundStats : {};
+  const isCleared = typeof safeSummary.cleared === 'boolean'
+    ? safeSummary.cleared
+    : (level.hasKingFinale
+      ? Boolean(safeSummary.kingDefeated || rs.kingDefeated > 0)
+      : (score > 0 || leavesCrunched > 0));
 
   for (let i = 0; i < level.starGoals.length; i += 1) {
     const g = level.starGoals[i];
     let met = false;
     if (g.key === 'clear') {
-      met = true;
+      met = isCleared;
     } else if (g.key === 'score') {
       met = score >= g.target;
     } else if (g.key === 'canopy_or_score') {
@@ -247,10 +272,12 @@ export function evaluateLevelStars(level, summary = {}) {
       met = (rs.feversTriggered || 0) >= g.feverTarget || score >= g.scoreTarget;
     } else if (g.key === 'frost_or_score') {
       met = (rs.frostShattered || 0) >= g.frostTarget || score >= g.scoreTarget;
+    } else if (g.key === 'combo_or_score') {
+      met = (rs.maxCombo || 0) >= g.comboTarget || score >= g.scoreTarget;
     }
     if (met) stars += 1;
     breakdown.push({ star: g.star, label: g.label, met });
   }
 
-  return { stars: Math.max(1, Math.min(3, stars)), breakdown };
+  return { stars: Math.max(0, Math.min(3, stars)), breakdown };
 }

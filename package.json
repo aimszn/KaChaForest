@@ -1,0 +1,13 @@
+{
+  "name": "kacha-forest",
+  "version": "3.0.1",
+  "private": true,
+  "type": "module",
+  "description": "《咔嚓森林：树叶捏压解压馆》面向抖音互动小站的纯原生 ES Module 互动内容",
+  "scripts": {
+    "test": "node --test tests/verify.test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

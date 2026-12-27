@@ -181,10 +181,9 @@ export function createScene() {
       if (!press || e.pointerId !== press.id) return null;
 
       const dist = Math.hypot(e.clientX - press.x, e.clientY - press.y);
-      if (dist > TAP_SLOP) {
-        // 超过单击容差视为信息流滑动，立即放弃本次点按以免阻断翻页
+      if (!Number.isFinite(dist) || dist > TAP_SLOP) {
+        // 超过单击容差或坐标异常视为放弃本次点按，避免阻断信息流滑动
         const hadTarget = Boolean(pressedTarget);
-        press.moved = true;
         resetPress();
         if (hadTarget) app.invalidate();
         return null;
@@ -216,13 +215,18 @@ export function createScene() {
           return null;
         }
 
-        if (tapTarget === 'detail' && hitRect(p, detailBtnRect)) {
-          app.vibrate?.();
-          return 'enter-detail';
+        if (tapTarget === 'detail') {
+          if (hitRect(p, detailBtnRect)) {
+            app.vibrate?.();
+            return 'enter-detail';
+          }
+          return null;
         }
 
-        if (session.mode === 'settlement' && tapTarget === 'drawAgain' && hitRect(p, settlementRects.drawAgain)) {
-          startBlindBoxDraw(app, false);
+        if (tapTarget === 'drawAgain') {
+          if (session.mode === 'settlement' && hitRect(p, settlementRects.drawAgain)) {
+            startBlindBoxDraw(app, false);
+          }
           return null;
         }
 

@@ -2,6 +2,13 @@ import { createCloudProgress } from '../cloud-progress.js';
 
 const LOCAL_STORAGE_KEY = 'kacha_forest_save_v1';
 const SETTING_KEYS = ['muted', 'mixCampfire', 'mixStream', 'fxStardust'];
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const MAX_LEVELS = 6;
+const MAX_HISTORY_ITEMS = 8;
+
+function isSafeRecordKey(key) {
+  return typeof key === 'string' && key.trim().length > 0 && !FORBIDDEN_KEYS.has(key.trim());
+}
 
 function createDefaultStats() {
   return {
@@ -72,8 +79,10 @@ function normalizeRecord(raw) {
   if (Array.isArray(raw.unlockedTrees)) {
     const seen = new Set();
     for (let i = 0; i < raw.unlockedTrees.length; i += 1) {
-      const id = raw.unlockedTrees[i];
-      if (typeof id === 'string' && id.trim() && !seen.has(id)) {
+      const rawId = raw.unlockedTrees[i];
+      if (!isSafeRecordKey(rawId)) continue;
+      const id = rawId.trim();
+      if (!seen.has(id)) {
         seen.add(id);
         base.unlockedTrees.push(id);
       }
@@ -83,9 +92,10 @@ function normalizeRecord(raw) {
   if (raw.treeCounts && typeof raw.treeCounts === 'object') {
     const keys = Object.keys(raw.treeCounts);
     for (let i = 0; i < keys.length; i += 1) {
-      const id = keys[i];
-      if (typeof id !== 'string' || !id.trim()) continue;
-      const count = toSafeInt(raw.treeCounts[id], 0);
+      const rawId = keys[i];
+      if (!isSafeRecordKey(rawId)) continue;
+      const id = rawId.trim();
+      const count = toSafeInt(raw.treeCounts[rawId], 0);
       if (count > 0) base.treeCounts[id] = count;
     }
   }
@@ -108,20 +118,22 @@ function normalizeRecord(raw) {
   if (raw.levelStars && typeof raw.levelStars === 'object') {
     const keys = Object.keys(raw.levelStars);
     for (let i = 0; i < keys.length; i += 1) {
-      const id = keys[i];
-      if (typeof id === 'string' && id.trim()) {
-        const s = Math.min(3, toSafeInt(raw.levelStars[id], 0));
-        if (s > 0) base.levelStars[id] = s;
-      }
+      const rawId = keys[i];
+      if (!isSafeRecordKey(rawId)) continue;
+      const id = rawId.trim();
+      const s = Math.min(3, toSafeInt(raw.levelStars[rawId], 0));
+      if (s > 0) base.levelStars[id] = s;
     }
   }
-  base.maxUnlockedLevel = Math.max(1, Math.min(6, toSafeInt(raw.maxUnlockedLevel, 1)));
+  base.maxUnlockedLevel = Math.max(1, Math.min(MAX_LEVELS, toSafeInt(raw.maxUnlockedLevel, 1)));
 
   if (Array.isArray(raw.unlockedBadges)) {
     const seenB = new Set();
     for (let i = 0; i < raw.unlockedBadges.length; i += 1) {
-      const id = raw.unlockedBadges[i];
-      if (typeof id === 'string' && id.trim() && !seenB.has(id)) {
+      const rawId = raw.unlockedBadges[i];
+      if (!isSafeRecordKey(rawId)) continue;
+      const id = rawId.trim();
+      if (!seenB.has(id)) {
         seenB.add(id);
         base.unlockedBadges.push(id);
       }
@@ -228,7 +240,13 @@ export function createKachaStore(onRestore) {
       state.pityCounter = Math.max(state.pityCounter, incoming.pityCounter);
     }
 
-    state.dewDrops = Math.max(state.dewDrops, incoming.dewDrops);
+    if (incoming.totalDraws > prevDraws || (incoming.totalDraws === prevDraws && incoming.dewDrops > state.dewDrops && !fromCloud)) {
+      state.dewDrops = incoming.dewDrops;
+    } else if (fromCloud && prevDraws === 0 && state.totalDraws === 0) {
+      state.dewDrops = Math.max(state.dewDrops, incoming.dewDrops);
+    } else if (incoming.totalDraws === prevDraws && !touchedPreferredTree && incoming.dewDrops > state.dewDrops) {
+      state.dewDrops = incoming.dewDrops;
+    }
     state.bestScore = Math.max(state.bestScore, incoming.bestScore);
     state.totalLeavesCrunched = Math.max(state.totalLeavesCrunched, incoming.totalLeavesCrunched);
 
@@ -265,8 +283,21 @@ export function createKachaStore(onRestore) {
       state.stats[k] = Math.max(toSafeInt(state.stats[k], 0), toSafeInt(incoming.stats[k], 0));
     }
 
-    if (Array.isArray(incoming.growthHistory) && incoming.growthHistory.length > state.growthHistory.length) {
-      state.growthHistory = incoming.growthHistory.slice(0, 8);
+    if (Array.isArray(incoming.growthHistory) && incoming.growthHistory.length > 0) {
+      const merged = [];
+      const seenKeys = new Set();
+      const combined = [...state.growthHistory, ...incoming.growthHistory];
+      for (let i = 0; i < combined.length; i += 1) {
+        const it = combined[i];
+        if (!it || typeof it !== 'object') continue;
+        const dedupeKey = `${it.ts}|${it.label}|${it.score}`;
+        if (!seenKeys.has(dedupeKey)) {
+          seenKeys.add(dedupeKey);
+          merged.push(it);
+        }
+      }
+      merged.sort((a, b) => toSafeInt(b.ts, 0) - toSafeInt(a.ts, 0));
+      state.growthHistory = merged.slice(0, MAX_HISTORY_ITEMS);
     }
   }
 
@@ -326,7 +357,10 @@ export function createKachaStore(onRestore) {
   function recordDraw({ treeId, isDuplicate = false, dewGained = 0, resetPity = false, spendDew = 0 } = {}) {
     const cleanSpend = toSafeInt(spendDew, 0);
     const cleanGain = toSafeInt(dewGained, 0);
-    state.dewDrops = Math.max(0, state.dewDrops - cleanSpend) + cleanGain;
+    if (cleanSpend > 0 && state.dewDrops < cleanSpend) {
+      return cloneState(state);
+    }
+    state.dewDrops = state.dewDrops - cleanSpend + cleanGain;
     state.totalDraws += 1;
     state.pityCounter = resetPity ? 0 : state.pityCounter + 1;
 
@@ -377,8 +411,10 @@ export function createKachaStore(onRestore) {
   }
 
   function incrementStat(key, delta = 1) {
-    if (!state.stats || !(key in state.stats)) return cloneState(state);
-    state.stats[key] = toSafeInt(state.stats[key], 0) + Math.max(1, toSafeInt(delta, 1));
+    if (!state.stats || !Object.prototype.hasOwnProperty.call(state.stats, key)) return cloneState(state);
+    const cleanDelta = toSafeInt(delta, 0);
+    if (cleanDelta === 0) return cloneState(state);
+    state.stats[key] = toSafeInt(state.stats[key], 0) + cleanDelta;
     changed();
     return cloneState(state);
   }
@@ -387,8 +423,10 @@ export function createKachaStore(onRestore) {
     let added = false;
     const seen = new Set(state.unlockedBadges);
     for (let i = 0; i < badgeIds.length; i += 1) {
-      const id = badgeIds[i];
-      if (typeof id === 'string' && id.trim() && !seen.has(id)) {
+      const rawId = badgeIds[i];
+      if (!isSafeRecordKey(rawId)) continue;
+      const id = rawId.trim();
+      if (!seen.has(id)) {
         seen.add(id);
         state.unlockedBadges.push(id);
         added = true;
@@ -418,7 +456,7 @@ export function createKachaStore(onRestore) {
   } = {}) {
     const cleanScore = toSafeInt(score, 0);
     const cleanLeaves = toSafeInt(leavesCrunched, 0);
-    const cleanStars = Math.max(1, Math.min(3, toSafeInt(stars, 1)));
+    const cleanStars = Math.max(0, Math.min(3, toSafeInt(stars, 0)));
 
     if (cleanScore > state.bestScore) state.bestScore = cleanScore;
     state.totalLeavesCrunched += cleanLeaves;
@@ -433,17 +471,21 @@ export function createKachaStore(onRestore) {
       }
     }
 
-    if (typeof levelId === 'string' && levelId.trim()) {
-      const prev = toSafeInt(state.levelStars[levelId], 0);
-      state.levelStars[levelId] = Math.max(prev, cleanStars);
-      if (levelIndex >= 1 && levelIndex < 6) {
+    if (isSafeRecordKey(levelId) && cleanStars > 0) {
+      const cleanLevelId = levelId.trim();
+      const prev = toSafeInt(state.levelStars[cleanLevelId], 0);
+      state.levelStars[cleanLevelId] = Math.max(prev, cleanStars);
+      if (levelIndex >= 1 && levelIndex < MAX_LEVELS) {
         state.maxUnlockedLevel = Math.max(state.maxUnlockedLevel, levelIndex + 1);
       }
     }
 
-    if (typeof grantTreeId === 'string' && grantTreeId.trim() && !state.unlockedTrees.includes(grantTreeId)) {
-      state.unlockedTrees.push(grantTreeId);
-      state.treeCounts[grantTreeId] = Math.max(1, toSafeInt(state.treeCounts[grantTreeId], 0));
+    if (cleanStars > 0 && isSafeRecordKey(grantTreeId)) {
+      const cleanGrantId = grantTreeId.trim();
+      if (!state.unlockedTrees.includes(cleanGrantId)) {
+        state.unlockedTrees.push(cleanGrantId);
+      }
+      state.treeCounts[cleanGrantId] = Math.max(1, toSafeInt(state.treeCounts[cleanGrantId], 0));
     }
 
     if (label) {

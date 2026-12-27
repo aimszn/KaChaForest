@@ -29,7 +29,7 @@ const DESIGN_BOUNDS = { left: 0, top: 0, right: W, bottom: H };
 const FONT_PATH = 'fonts/NotoSansSC-Subset.ttf';
 
 // 同步应用本地已保存的静音状态，避免首帧与音效不同步
-let lastAppliedMuted = kachaStore.getState().muted;
+let lastAppliedMuted = Boolean(kachaStore.getState()?.muted);
 if (audioManager && typeof audioManager.setMuted === 'function') {
   audioManager.setMuted(lastAppliedMuted);
 }
@@ -55,6 +55,9 @@ function applyCanvasSize() {
 
 applyCanvasSize();
 const ctx = canvas.getContext('2d');
+if (!ctx) {
+  console.error('[main] 无法获取 Canvas 2D 上下文');
+}
 
 let snapshot = null;
 let lastSnapshot = undefined;
@@ -265,7 +268,7 @@ function render() {
 }
 
 function syncAudioFromStore() {
-  const nextMuted = kachaStore.getState().muted;
+  const nextMuted = Boolean(kachaStore.getState()?.muted);
   if (nextMuted !== lastAppliedMuted) {
     lastAppliedMuted = nextMuted;
     audioManager?.setMuted?.(nextMuted);
@@ -474,10 +477,12 @@ if (typeof dy !== 'undefined' && typeof dy.setPreferredFramesPerSecond === 'func
   dy.setPreferredFramesPerSecond(60);
 }
 
-safeAreaSub = dy.watchSafeArea(function (next) {
-  snapshot = next;
-  relayout(applyCanvasSize());
-});
+if (typeof dy !== 'undefined' && typeof dy.watchSafeArea === 'function') {
+  safeAreaSub = dy.watchSafeArea(function (next) {
+    snapshot = next;
+    relayout(applyCanvasSize());
+  });
+}
 
 window.addEventListener('pagehide', function (event) {
   if (event && event.persisted) return;
@@ -492,10 +497,12 @@ document.addEventListener('visibilitychange', function () {
   }
 });
 
-dy.onLifecycleChange(function (state) {
-  if (!state.visible) {
-    pauseForBackground();
-    return;
-  }
-  resumeFromBackground(state.scene ?? 'feed', state.type === 'show');
-});
+if (typeof dy !== 'undefined' && typeof dy.onLifecycleChange === 'function') {
+  dy.onLifecycleChange(function (state) {
+    if (!state || !state.visible) {
+      pauseForBackground();
+      return;
+    }
+    resumeFromBackground(state.scene ?? 'feed', state.type === 'show');
+  });
+}
